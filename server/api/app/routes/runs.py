@@ -263,7 +263,7 @@ def run_indexing_process(run_id: str, force_reprocess: bool = False, ignore_chun
         )
         processed_count += 1
         
-        if processed_count % 50 == 0:
+        if processed_count % 25 == 0:
             torch.cuda.empty_cache()
 
         if r.get("accepted") == False:
