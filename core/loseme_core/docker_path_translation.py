@@ -13,7 +13,7 @@ def host_path_to_container(host_path: str, host_root_env = None, container_root_
         host_root_env = os.environ.get("LOSEME_HOST_ROOT")
         container_root_env = os.environ.get("LOSEME_CONTAINER_ROOT")
 
-    if host_root_env is None or container_root_env is None:
+    if not host_root_env or not container_root_env:
         raise ValueError("LOSEME_HOST_ROOT and LOSEME_CONTAINER_ROOT environment variables must be set")
 
     host_root = Path(host_root_env).resolve()

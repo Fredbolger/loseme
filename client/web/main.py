@@ -59,7 +59,7 @@ def serve_document(document_part_id: str):
         r.raise_for_status()
         doc_part = r.json().get("document_part") or r.json()
 
-    from sources.base.docker_path_translation import host_path_to_container
+    from loseme_core.docker_path_translation import host_path_to_container
     source_path = doc_part.get("source_path", "")
     path = Path(host_path_to_container(source_path))
     if not path.exists():

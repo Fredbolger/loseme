@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 
 from cli.config import API_URL, _build_headers
-from sources.base.docker_path_translation import host_path_to_container
+from loseme_core.docker_path_translation import host_path_to_container
 
 router = APIRouter(prefix="/preview", tags=["preview"])
 

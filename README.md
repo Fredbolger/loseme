@@ -81,7 +81,7 @@ A change to any input produces a new ID, triggering re-indexing and stale vector
 ```
 .
 ├── core/                   # Shared Python package (loseme-core)
-│   └── loseme_core/        # IDs, models, config, scope definitions
+│   └── loseme_core/        # IDs, models, config, scope definitions, path translation
 │
 ├── server/                 # Server container
 │   ├── api/app/            # FastAPI app, routes
@@ -255,7 +255,7 @@ The search bar at the bottom supports configurable `Top K`. The model selector p
 
 The browser calls Ollama directly at the server API's host on port `11434` (the API URL with `:8000` replaced by `:11434`). Ollama must therefore run on the server machine, be reachable from the browser, and allow the web UI's origin (e.g. `OLLAMA_HOST=0.0.0.0 OLLAMA_ORIGINS=http://<client-host>:3000`).
 
-**Supported file previews:** `.txt`, `.md`, `.rst`, `.py`, `.js`, `.ts`, `.css`, `.html`, `.pdf`, `.eml`, Thunderbird emails.
+**Supported file previews:** `.txt`, `.md`, `.rst`, `.py`, `.js`, `.ts`, `.css`, `.html`, `.htm`, `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.sh`, `.bash`, `.pdf`, `.eml`, Thunderbird emails.
 
 ### Runs Tab
 

@@ -1,5 +1,5 @@
 from pathlib import Path
-from sources.base.docker_path_translation import host_path_to_container
+from loseme_core.docker_path_translation import host_path_to_container
 from preview.registry import PreviewGenerator, preview_registry
 from preview.models import PreviewResult
 
@@ -12,7 +12,16 @@ _SUFFIX_TO_LANGUAGE = {
     ".ts":  "typescript",
     ".css": "css",
     ".html": "html",
+    ".htm":  "html",
+    ".json": "json",
+    ".yaml": "yaml",
+    ".yml":  "yaml",
+    ".toml": "toml",
+    ".ini":  "ini",
+    ".sh":   "bash",
+    ".bash": "bash",
 }
+# Keep in sync with SUPPORTED_SUFFIXES in client/web/static/previews/plaintext.js
 
 _SUPPORTED = set(_SUFFIX_TO_LANGUAGE.keys())
 

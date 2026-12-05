@@ -4,18 +4,19 @@ import logging
 logger = logging.getLogger(__name__)
 
 def build_chunker():
-    embedder = build_embedding_provider()
-
     if CHUNKER_TYPE == "semantic":
         from pipeline.chunking.semantic_chunker import SemanticChunker
-        return SemanticChunker(embedder=embedder)
+        return SemanticChunker(embedder=build_embedding_provider())
 
     elif CHUNKER_TYPE == "sentence":
         from pipeline.chunking.sentence_chunker import SentenceAwareChunker
         return SentenceAwareChunker()
 
-    from pipeline.chunking.simple_chunker import SimpleTextChunker
-    return SimpleTextChunker()
+    elif CHUNKER_TYPE == "simple":
+        from pipeline.chunking.simple_chunker import SimpleTextChunker
+        return SimpleTextChunker()
+
+    raise ValueError(f"Unknown chunker type {CHUNKER_TYPE}")
 
 def build_embedding_provider():
     if EMBEDDING_MODEL.startswith("sentence-transformer:"):
@@ -33,9 +34,6 @@ def build_embedding_provider():
         return BGEM3EmbeddingProvider()
 
     raise ValueError(f"Unknown embedding model {EMBEDDING_MODEL}")
-
-def build_cross_encoding_provider(model_name: str):
-    return CrossEncoderEmbeddingProvider(model_name)
 
 def build_vector_store(client):
     if VECTOR_STORAGE == "in-memory":
