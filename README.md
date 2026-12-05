@@ -54,7 +54,7 @@ A change to any input produces a new ID, triggering re-indexing and stale vector
 
 **Multi-device awareness.** The same file on two devices gets separate embeddings, tracked by `device_id`. This prevents duplicates without requiring a shared filesystem.
 
-**Resumable indexing.** Runs move through a state machine (`running → discovering_stopped → completed / interrupted / failed`). Interrupted runs resume without reprocessing already-indexed documents.
+**Resumable indexing.** Runs have a status (`running → completed / interrupted / failed`) plus an `is_discovering` flag that is cleared once file discovery has finished; a run only completes after discovery has stopped and its queue is drained. Interrupted runs resume without reprocessing already-indexed documents.
 
 **Skip-on-reingest.** A document part is skipped if its checksum, extractor name/version, and chunker name/version are all unchanged since the last run.
 
@@ -141,6 +141,8 @@ The server exposes the API on port `8000` and Qdrant on port `6333`.
 | `QDRANT_URL` | Qdrant instance URL | `http://qdrant:6333` |
 | `LOSEME_EMBEDDING_MODEL` | Embedding model to use | `sentence-transformer:all-MiniLM-L6-v2` |
 | `LOSEME_CHUNKER` | Chunker type: `simple`, `sentence`, `semantic` | `simple` |
+| `LOSEME_VECTOR_STORAGE` | Vector store: `qdrant`, `qdrant-hybrid` (BGE-M3), `in-memory` (tests) | `qdrant` |
+| `LOSEME_USE_CUDA` | Run BGE-M3 on the GPU (`true` / `false`) | `false` |
 | `LOSEME_API_KEY` | Optional API key for auth | *(empty = disabled)* |
 
 ---
@@ -163,7 +165,8 @@ The client exposes the web UI on port `3000`.
 |----------|-------------|
 | `LOSEME_HOST_ROOT` | Host path mounted as `/mnt/userdata` inside the container (your files live here) |
 | `LOSEME_CONTAINER_ROOT` | Container path for the mount (usually `/mnt/userdata`) |
-| `LOSEME_API_URL` | URL of the server API | 
+| `LOSEME_API_URL` | URL of the server API |
+| `LOSEME_CLIENT_URL` | URL the web UI is reachable at (default `http://localhost:3000`) |
 | `LOSEME_DEVICE_ID` | Unique name for this client device |
 | `LOSEME_API_KEY` | Must match server key if auth is enabled |
 
@@ -249,6 +252,8 @@ Three-column layout:
 
 The search bar at the bottom supports configurable `Top K`. The model selector populates from your local Ollama instance automatically.
 
+The browser calls Ollama directly at the server API's host on port `11434` (the API URL with `:8000` replaced by `:11434`). Ollama must therefore run on the server machine, be reachable from the browser, and allow the web UI's origin (e.g. `OLLAMA_HOST=0.0.0.0 OLLAMA_ORIGINS=http://<client-host>:3000`).
+
 **Supported file previews:** `.txt`, `.md`, `.rst`, `.py`, `.js`, `.ts`, `.css`, `.html`, `.pdf`, `.eml`, Thunderbird emails.
 
 ### Runs Tab
@@ -310,7 +315,7 @@ Set `LOSEME_API_KEY` on the server. All requests must include:
 X-API-Key: <your-key>
 ```
 
-Exempt paths (no key required): `/health`, `/docs`, `/openapi.json`.
+Exempt paths (no key required): `/`, `/health`, `/docs`, `/redoc`, `/openapi.json`.
 
 ---
 
@@ -324,23 +329,33 @@ poetry run pytest
 
 | File | Coverage |
 |------|----------|
-| `test_id_stability.py` | ID determinism — foundation of deduplication |
+| `test_ids.py` | ID determinism — foundation of deduplication |
 | `test_ingest_skip_logic.py` | Skip unchanged docs; reprocess on change |
-| `test_chunker_contracts.py` | `SimpleTextChunker` and `SemanticChunker` invariants |
-| `test_search_round_trip.py` | Full slice: ingest → vector store → search API |
-| `test_run_lifecycle.py` | Indexing run state machine transitions |
+| `test_chunkers.py` | `SimpleTextChunker`, `SentenceAwareChunker`, `SemanticChunker` contracts |
+| `test_api_integration.py` | All FastAPI routes via `TestClient` (no Qdrant, no GPU) |
+| `test_metadata_db.py` | SQLite schema: runs, document parts, queue, monitored sources |
+| `test_vector_store.py` | `InMemoryVectorStore`: add, search, remove, clear |
+| `test_embeddings.py` | Embedding provider contracts via `DummyEmbeddingProvider` |
+| `test_extractors.py` | Plaintext, HTML, Python, PDF, EML extractors + registry |
+| `test_document_models.py` | Pydantic validation of core domain models |
+| `test_scope_models.py` | Indexing scope serialization round-trips and locator stability |
+| `test_preview.py` | Preview registry and generators |
+| `test_docker_path_translation.py` | Host ↔ container path translation |
+| `test_cache.py` | `TTLCache` set/get, expiry, invalidation |
+
+See [`tests/README.md`](tests/README.md) for running subsets and on CI.
 
 ---
 
 ## Maintenance Scripts
 
-Run these inside the server container (`docker compose exec server python -m scripts.<name>`):
+Run these inside the server container with `docker compose -f docker-compose.server.yml exec server python -m <module>`:
 
-| Script | Purpose |
+| Module | Purpose |
 |--------|---------|
-| `scripts/inspect_chunks.py` | Print chunk size stats and generate distribution plots |
-| `api/app/audit_orphan_chunks.py` | Find and optionally delete Qdrant points with no matching SQLite record |
-| `api/app/repair_chunker_migration.py` | Fix rows where chunker metadata is stale after a mid-run upgrade |
+| `scripts.inspect_chunks` | Print chunk size stats and generate distribution plots |
+| `api.app.audit_orphan_chunks` | Find and optionally delete Qdrant points with no matching SQLite record (`--delete`, `--dry-run`) |
+| `api.app.repair_chunker_migration` | Fix rows where chunker metadata is stale after a mid-run upgrade (`--dry-run`, `--limit N`, `--part-id <id>`) |
 
 ---
 
