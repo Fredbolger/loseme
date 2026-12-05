@@ -8,7 +8,7 @@ from loseme_core.models import IngestionSource, Document, OpenDescriptor, Docume
 from loseme_core.ids import make_logical_document_part_id, make_source_instance_id
 from cli.config import get_client
 from extractors.registry import extractor_registry, ExtractorRegistry, ingestion_source_registry
-from sources.base.docker_path_translation import host_path_to_container, container_path_to_host, is_running_in_docker
+from loseme_core.path_translation import host_path_to_container, container_path_to_host, is_running_in_docker
 from fnmatch import fnmatch
 
 import logging

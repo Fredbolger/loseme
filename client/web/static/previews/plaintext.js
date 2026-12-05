@@ -5,6 +5,7 @@ import  { getClientBase } from '../app.js';
 // Markdown files are rendered as HTML via marked.js (loaded from CDN).
 // All other text files are shown as a plain scrollable code block.
 
+// Keep in sync with _SUFFIX_TO_LANGUAGE in client/preview/generators/plaintext.py
 const SUPPORTED_SUFFIXES = new Set([
   'txt', 'md', 'rst', 'py', 'js', 'ts', 'css', 'html', 'htm',
   'json', 'yaml', 'yml', 'toml', 'ini', 'sh', 'bash',

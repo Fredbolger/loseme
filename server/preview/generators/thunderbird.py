@@ -16,7 +16,7 @@ class ThunderbirdEmailPreviewGenerator(PreviewGenerator):
         mbox_path  = source_path_parts[0]
         message_id = source_path_parts[1]
 
-        from src.sources.base.docker_path_translation import host_path_to_container
+        from loseme_core.path_translation import host_path_to_container
         import mailbox
         from email.header import decode_header, make_header
 

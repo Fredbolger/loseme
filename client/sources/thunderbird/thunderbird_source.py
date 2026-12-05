@@ -18,7 +18,7 @@ from loseme_core.ids import (
     make_source_instance_id,
     make_thunderbird_source_id,
 )
-from sources.base.docker_path_translation import (
+from loseme_core.path_translation import (
     host_path_to_container,
     is_running_in_docker,
 )
