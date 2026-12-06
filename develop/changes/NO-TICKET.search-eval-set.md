@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Search evaluation set
-status: approved
+status: in-progress
 scope: python
 decision: NO-TICKET.vector-storage-size
 affects: []
@@ -92,16 +92,23 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Eval set format and metrics (Status: PENDING)
+### M1: Eval set format and metrics (Status: IMPLEMENTED)
 Loading, validation, matching, metrics and report comparison as pure
 functions, without any model or vector store.
 
 **Acceptance Criteria:**
-- [ ] Loading rejects a set with a duplicate `id`, an empty `expected` list or a missing `query`, naming the offending entry; covered by tests in `tests/test_search_eval.py`
-- [ ] hit@1/5/10 and MRR@10 are computed correctly for fixed fake results (match at rank 1, at rank 7, no match, several expected fragments); covered by tests
-- [ ] Latency aggregates (p50, p95, max) are correct for a fixed list of timings; covered by a test
-- [ ] Comparing two reports lists the aggregate differences and the queries that gained or lost a hit at 10; covered by a test
-- [ ] `eval/search_eval.example.json` exists, loads without errors, and contains no real personal data; `eval/*.local.json` is git-ignored (`git check-ignore eval/search_eval.local.json` succeeds)
+- [x] Loading rejects a set with a duplicate `id`, an empty `expected` list or a missing `query`, naming the offending entry; covered by tests in `tests/test_search_eval.py`
+- [x] hit@1/5/10 and MRR@10 are computed correctly for fixed fake results (match at rank 1, at rank 7, no match, several expected fragments); covered by tests
+- [x] Latency aggregates (p50, p95, max) are correct for a fixed list of timings; covered by a test
+- [x] Comparing two reports lists the aggregate differences and the queries that gained or lost a hit at 10; covered by a test
+- [x] `eval/search_eval.example.json` exists, loads without errors, and contains no real personal data; `eval/*.local.json` is git-ignored (`git check-ignore eval/search_eval.local.json` succeeds)
+
+**Implementation Details:**
+- `server/scripts/eval_search.py` holds the pure functions: `parse_eval_set` / `load_eval_set` (errors name the entry as `entry N (id '…')` and, from a file, its path), `matches`, `first_match_rank`, `aggregate_ranks` (hit@1/5/10, MRR@10), `per_language`, `percentile` (nearest rank), `latency_stats` (ms), `compare_reports` and `format_comparison`. The runner (M2) will be added to the same module.
+- Beyond the criteria: a blank fragment in `expected` and a missing `id` are rejected too; aggregates per `lang`; comparison also lists queries present in only one report and skips non-numeric aggregates.
+- `.gitignore` also ignores `eval/reports/`, because reports list the top-k source paths of real queries.
+- `tests/test_search_eval.py`: 30 tests, added to the unit list of `run_tests.sh` (it lists test files explicitly). The git-ignore test skips when no `git` binary is available (CI image). Verified non-vacuous: removing the ignore rule, the duplicate check or the MRR formula makes 5 tests fail.
+- Tests (dev machine, scratch venv, Python 3.14): `run_tests.sh` unit 275 passed; integration stops at `TestSearchEndpoints::test_search_returns_200`, which already fails on `origin/feature/search-history` without this change. No real-data run needed for M1.
 
 ### M2: Runner against the live search path (Status: PENDING)
 The command that embeds the queries, calls the search function, times it

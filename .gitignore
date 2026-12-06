@@ -16,3 +16,7 @@ ingest.log
 **/node_modules/
 **/.next/
 *.log
+
+# Personal search evaluation sets (real queries and paths)
+eval/*.local.json
+eval/reports/

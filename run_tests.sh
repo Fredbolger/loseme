@@ -40,6 +40,7 @@ UNIT_FILES="
   tests/test_scope_models.py
   tests/test_cache.py
   tests/test_docker_path_translation.py
+  tests/test_search_eval.py
 "
 
 INTEGRATION_FILES="

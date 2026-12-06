@@ -1,0 +1,269 @@
+"""
+test_search_eval.py — search evaluation set (change NO-TICKET.search-eval-set).
+
+M1: eval set loading/validation, matching, metrics, latency stats and report
+comparison. Pure functions: no model, no vector store.
+"""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.eval_search import (
+    EvalQuery,
+    EvalSetError,
+    aggregate_ranks,
+    compare_reports,
+    first_match_rank,
+    format_comparison,
+    latency_stats,
+    load_eval_set,
+    matches,
+    parse_eval_set,
+    per_language,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+EXAMPLE_SET = REPO_ROOT / "eval" / "search_eval.example.json"
+
+
+def _entry(qid="q1", query="some query", expected=("a/b",), **extra):
+    e = {"id": qid, "query": query, "expected": list(expected)}
+    e.update(extra)
+    return e
+
+
+# ===========================================================================
+# Loading and validation
+# ===========================================================================
+
+class TestParseEvalSet:
+
+    def test_valid_set_is_parsed(self):
+        queries = parse_eval_set({"queries": [_entry(lang="de"), _entry("q2", expected=("x", "y"))]})
+        assert queries == [
+            EvalQuery(id="q1", query="some query", expected=("a/b",), lang="de"),
+            EvalQuery(id="q2", query="some query", expected=("x", "y"), lang=None),
+        ]
+
+    def test_duplicate_id_is_rejected_naming_the_entry(self):
+        with pytest.raises(EvalSetError, match=r"entry 2 \(id 'dup'\): duplicate id"):
+            parse_eval_set({"queries": [_entry("dup"), _entry("dup")]})
+
+    def test_empty_expected_is_rejected_naming_the_entry(self):
+        with pytest.raises(EvalSetError, match=r"entry 1 \(id 'q1'\).*expected"):
+            parse_eval_set({"queries": [_entry(expected=())]})
+
+    def test_blank_expected_fragment_is_rejected(self):
+        with pytest.raises(EvalSetError, match=r"expected"):
+            parse_eval_set({"queries": [_entry(expected=("ok", "  "))]})
+
+    def test_missing_query_is_rejected_naming_the_entry(self):
+        entry = _entry("no-query")
+        del entry["query"]
+        with pytest.raises(EvalSetError, match=r"entry 1 \(id 'no-query'\).*query"):
+            parse_eval_set({"queries": [entry]})
+
+    def test_missing_id_is_rejected_naming_the_position(self):
+        entry = _entry()
+        del entry["id"]
+        with pytest.raises(EvalSetError, match=r"entry 1: missing or empty \"id\""):
+            parse_eval_set({"queries": [entry]})
+
+    def test_wrong_top_level_shape_is_rejected(self):
+        with pytest.raises(EvalSetError, match="queries"):
+            parse_eval_set([_entry()])
+
+    def test_empty_set_is_rejected(self):
+        with pytest.raises(EvalSetError, match="no queries"):
+            parse_eval_set({"queries": []})
+
+    def test_load_reports_invalid_json_with_path(self, tmp_path):
+        f = tmp_path / "broken.json"
+        f.write_text("{not json")
+        with pytest.raises(EvalSetError, match="broken.json: invalid JSON"):
+            load_eval_set(f)
+
+    def test_load_prefixes_validation_errors_with_path(self, tmp_path):
+        f = tmp_path / "set.json"
+        f.write_text(json.dumps({"queries": [_entry("dup"), _entry("dup")]}))
+        with pytest.raises(EvalSetError, match=r"set.json: entry 2"):
+            load_eval_set(f)
+
+
+# ===========================================================================
+# Matching and metrics
+# ===========================================================================
+
+class TestMatching:
+
+    def test_fragment_is_substring_of_source_path(self):
+        assert matches("/home/u/Finanzamt/2024/Bescheid.pdf", ["Finanzamt/2024/Bescheid"])
+
+    def test_any_of_several_fragments_matches(self):
+        assert matches("/mail/Inbox::Message-ID:<abc@x>", ["nothing", "<abc@x>"])
+
+    def test_no_match_and_missing_path(self):
+        assert not matches("/home/u/other.txt", ["Bescheid"])
+        assert not matches(None, ["Bescheid"])
+        assert not matches("", ["Bescheid"])
+
+    def test_first_match_rank_is_one_based(self):
+        paths = ["/a/x", "/b/hit", "/c/hit"]
+        assert first_match_rank(paths, ["hit"]) == 2
+
+    def test_first_match_rank_respects_k(self):
+        paths = [f"/doc/{i}" for i in range(12)] + ["/doc/hit"]
+        assert first_match_rank(paths, ["hit"], k=10) is None
+
+
+class TestAggregates:
+    # Four fake queries: match at rank 1, match at rank 7, no match,
+    # and a query whose second expected fragment matches at rank 3.
+
+    @pytest.fixture
+    def ranks(self):
+        results = {
+            "rank1": ["/x/hit-a", "/x/b"],
+            "rank7": [f"/x/{i}" for i in range(6)] + ["/x/hit-b"],
+            "none": [f"/x/{i}" for i in range(10)],
+            "multi": ["/x/0", "/x/1", "/mail::<msg@id>"],
+        }
+        expected = {
+            "rank1": ["hit-a"],
+            "rank7": ["hit-b"],
+            "none": ["never"],
+            "multi": ["not-there", "<msg@id>"],
+        }
+        return [first_match_rank(results[q], expected[q]) for q in results]
+
+    def test_ranks(self, ranks):
+        assert ranks == [1, 7, None, 3]
+
+    def test_hit_at_k(self, ranks):
+        agg = aggregate_ranks(ranks)
+        assert agg["hit@1"] == pytest.approx(1 / 4)
+        assert agg["hit@5"] == pytest.approx(2 / 4)
+        assert agg["hit@10"] == pytest.approx(3 / 4)
+
+    def test_mrr_at_10(self, ranks):
+        agg = aggregate_ranks(ranks)
+        assert agg["mrr@10"] == pytest.approx((1 + 1 / 7 + 0 + 1 / 3) / 4)
+
+    def test_rank_beyond_k_does_not_count(self):
+        agg = aggregate_ranks([11, None])
+        assert agg["hit@10"] == 0
+        assert agg["mrr@10"] == 0
+
+    def test_empty_ranks_raise(self):
+        with pytest.raises(ValueError):
+            aggregate_ranks([])
+
+    def test_per_language_groups_by_lang(self):
+        queries = [
+            EvalQuery("a", "q", ("x",), "de"),
+            EvalQuery("b", "q", ("x",), "de"),
+            EvalQuery("c", "q", ("x",), "en"),
+            EvalQuery("d", "q", ("x",), None),
+        ]
+        out = per_language(queries, [1, None, 2, 1])
+        assert set(out) == {"de", "en"}
+        assert out["de"]["hit@10"] == pytest.approx(0.5)
+        assert out["en"]["mrr@10"] == pytest.approx(0.5)
+
+
+class TestLatencyStats:
+
+    def test_p50_p95_max_in_ms(self):
+        timings = [0.1 * i for i in range(1, 21)]  # 0.1 s .. 2.0 s
+        stats = latency_stats(timings)
+        assert stats["latency_p50_ms"] == pytest.approx(1000)   # 10th of 20
+        assert stats["latency_p95_ms"] == pytest.approx(1900)   # 19th of 20
+        assert stats["latency_max_ms"] == pytest.approx(2000)
+
+    def test_single_value(self):
+        assert latency_stats([0.25]) == {
+            "latency_p50_ms": pytest.approx(250),
+            "latency_p95_ms": pytest.approx(250),
+            "latency_max_ms": pytest.approx(250),
+        }
+
+
+# ===========================================================================
+# Report comparison
+# ===========================================================================
+
+class TestCompareReports:
+
+    @pytest.fixture
+    def reports(self):
+        old = {
+            "aggregates": {"hit@10": 0.5, "mrr@10": 0.4, "latency_p50_ms": 800.0, "device": "cpu"},
+            "queries": [
+                {"id": "kept", "rank": 2},
+                {"id": "lost", "rank": 4},
+                {"id": "gained", "rank": None},
+                {"id": "still-miss", "rank": 12},
+                {"id": "removed", "rank": 1},
+            ],
+        }
+        new = {
+            "aggregates": {"hit@10": 0.75, "mrr@10": 0.35, "latency_p50_ms": 300.0, "device": "cpu"},
+            "queries": [
+                {"id": "kept", "rank": 1},
+                {"id": "lost", "rank": None},
+                {"id": "gained", "rank": 9},
+                {"id": "still-miss", "rank": None},
+                {"id": "added", "rank": 1},
+            ],
+        }
+        return old, new
+
+    def test_aggregate_differences(self, reports):
+        cmp = compare_reports(*reports)
+        assert cmp["aggregates"]["hit@10"] == {"old": 0.5, "new": 0.75, "diff": pytest.approx(0.25)}
+        assert cmp["aggregates"]["latency_p50_ms"]["diff"] == pytest.approx(-500.0)
+        assert "device" not in cmp["aggregates"]  # non-numeric values are skipped
+
+    def test_gained_and_lost_hits_at_10(self, reports):
+        cmp = compare_reports(*reports)
+        assert cmp["gained"] == ["gained"]
+        assert cmp["lost"] == ["lost"]
+
+    def test_queries_present_in_one_report_only(self, reports):
+        cmp = compare_reports(*reports)
+        assert cmp["only_in_old"] == ["removed"]
+        assert cmp["only_in_new"] == ["added"]
+
+    def test_format_lists_gained_and_lost(self, reports):
+        text = format_comparison(compare_reports(*reports))
+        assert "hit@10" in text
+        assert "gained a hit@10: gained" in text
+        assert "lost a hit@10:   lost" in text
+
+
+# ===========================================================================
+# Example set and git-ignore
+# ===========================================================================
+
+class TestExampleSet:
+
+    def test_example_set_loads(self):
+        queries = load_eval_set(EXAMPLE_SET)
+        assert len(queries) >= 2
+
+    def test_example_set_uses_only_example_data(self):
+        text = EXAMPLE_SET.read_text(encoding="utf-8")
+        assert "example" in text
+        for q in load_eval_set(EXAMPLE_SET):
+            assert q.id.startswith("example-")
+
+    @pytest.mark.skipif(shutil.which("git") is None, reason="git binary not available")
+    def test_local_eval_set_is_git_ignored(self):
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", "eval/search_eval.local.json"],
+            cwd=REPO_ROOT,
+        )
+        assert result.returncode == 0, "eval/*.local.json must be git-ignored"

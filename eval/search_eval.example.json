@@ -1,0 +1,21 @@
+{
+  "queries": [
+    {
+      "id": "example-tax-notice",
+      "query": "Steuerbescheid für 2024",
+      "expected": ["Finanzamt/2024/Bescheid"],
+      "lang": "de"
+    },
+    {
+      "id": "example-rental-contract",
+      "query": "rental agreement for the flat",
+      "expected": ["Wohnung/Mietvertrag", "<example-message-id@mail.example>"],
+      "lang": "en"
+    },
+    {
+      "id": "example-mixed",
+      "query": "Rechnung laptop warranty",
+      "expected": ["Rechnungen/Laptop"]
+    }
+  ]
+}
