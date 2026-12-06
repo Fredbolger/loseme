@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Blocks commits that add env files or API keys (enable: git config core.hooksPath .githooks)
+exec "$(git rev-parse --show-toplevel)/scripts/check_secrets.sh" --staged

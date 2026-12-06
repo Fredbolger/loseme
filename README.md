@@ -318,6 +318,16 @@ X-API-Key: <your-key>
 
 Exempt paths (no key required): `/`, `/health`, `/docs`, `/redoc`, `/openapi.json`.
 
+### Keeping secrets out of git
+
+`.env.server` and `.env.client` hold the real key and are git-ignored; only the `*.example` templates are tracked. Enable the pre-commit hook once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It runs `scripts/check_secrets.sh`, which blocks commits that add env files (even with `git add -f`) or hard-coded `*API_KEY`/`*TOKEN`/`*SECRET`/`*PASSWORD` values. The `secret-check` step in `.drone.yml` runs the same check on every build.
+
 ---
 
 ## Testing

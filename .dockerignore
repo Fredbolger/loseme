@@ -10,3 +10,8 @@ dist
 build
 .cache
 *.egg-info
+
+# Never send env files (secrets) to the Docker daemon
+.env
+.env.*
+!.env.*.example

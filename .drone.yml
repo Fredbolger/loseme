@@ -28,6 +28,12 @@ x-env: &env
 
 steps:
 
+  - name: secret-check
+    image: alpine/git
+    commands:
+      - apk add --no-cache bash
+      - bash scripts/check_secrets.sh --tracked
+
   - name: install-local-packages
     image: gitea.benheuser.de/ben/loseme-ci:latest
     environment:
