@@ -320,7 +320,9 @@ Exempt paths (no key required): `/`, `/health`, `/docs`, `/redoc`, `/openapi.jso
 
 ### Keeping secrets out of git
 
-`.env.server` and `.env.client` hold the real key and are git-ignored; only the `*.example` templates are tracked. Enable the pre-commit hook once per clone:
+`.env.server` and `.env.client` hold the real key and are git-ignored; only the `*.example` templates are tracked.
+
+`.env.server` used to be tracked: pulling the commit that untracked it (`69f1c5f`) deletes the file from older checkouts. Restore it with `git show 69f1c5f^:.env.server > .env.server`, then replace its `LOSEME_API_KEY` with the current key (the old one was leaked). Enable the pre-commit hook once per clone:
 
 ```bash
 git config core.hooksPath .githooks
