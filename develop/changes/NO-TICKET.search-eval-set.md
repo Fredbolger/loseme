@@ -139,6 +139,7 @@ NO-TICKET.dense-sparse-collection replaces the collection.
 - [x] A second baseline report on the same machine with the GPU enabled exists, to separate model speed from CPU speed (manual)
 
 **Implementation Details:**
+- The set holds 15 queries so far (user, 2026-12-06); the criterion asks for 20–30.
 - First baseline (user, 2026-12-06, GPU machine, current BGE-M3 hybrid collection): hit@10 0.46 (de) / 0.428 (en), MRR@10 0.24 (de) / 0.33 (en); latency p50 2000 ms with `--cpu-only`, 71 ms with the GPU.
 - Provisional: some expected documents (Paperless) may not be embedded yet, so hit rates are likely understated. Also, Paperless parts have the source path `paperless:<document id>:<title>`, not the original file name; expected fragments for them must be the document id (`paperless:123:`, with the trailing colon so `12` does not match `123`) or part of the title.
 - The set stays open until the expected fragments are checked against the actual source paths and the baseline is re-run once the server holds the full index (user: "Full eval will have to wait until the server is back").
