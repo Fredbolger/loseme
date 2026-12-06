@@ -81,6 +81,11 @@ NO-TICKET.vector-storage-size before any reranker. Look at CPU inference
 a revisit of that decision.
 Source: NO-TICKET.search-eval-set (Follow-ups)
 
+### Client shows API errors as "No monitored sources yet"
+The Next.js dashboard has no error state: a 401 (wrong API key) or an
+unreachable `LOSEME_API_URL` looks exactly like an empty source list.
+Source: Ben, 2026-12-06
+
 ### Split eval latency into embedding and search time
 The eval report only has total latency per query.
 Source: NO-TICKET.search-eval-set (Follow-ups)
