@@ -92,7 +92,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Eval set format and metrics (Status: IMPLEMENTED)
+### M1: Eval set format and metrics (Status: ✅ DONE)
 Loading, validation, matching, metrics and report comparison as pure
 functions, without any model or vector store.
 
