@@ -367,6 +367,24 @@ Run these inside the server container with `docker compose -f docker-compose.ser
 | `scripts.inspect_chunks` | Print chunk size stats and generate distribution plots |
 | `api.app.audit_orphan_chunks` | Find and optionally delete Qdrant points with no matching SQLite record (`--delete`, `--dry-run`) |
 | `api.app.repair_chunker_migration` | Fix rows where chunker metadata is stale after a mid-run upgrade (`--dry-run`, `--limit N`, `--part-id <id>`) |
+| `scripts.eval_search` | Measure search quality (hit@1/5/10, MRR@10) and latency on an evaluation set (`--set`, `--k`, `--cpu-only`, `--output`, `--compare`) |
+
+### Search evaluation
+
+`scripts.eval_search` runs every query of an evaluation set through the same search path as `POST /search` (without writing search history) and reports hit rate, MRR and latency. Write your set as `eval/search_eval.local.json` (git-ignored; format in `eval/search_eval.example.json`): each query lists `expected` fragments of the source paths it should find, e.g. part of a file path or an email's Message-ID.
+
+The `eval/` directory is not part of the image, so mount it and pass the commit under test:
+
+```bash
+docker compose -f docker-compose.server.yml build server
+docker compose -f docker-compose.server.yml run --rm \
+  -v "$PWD/eval:/app/eval" -e LOSEME_GIT_COMMIT="$(git rev-parse --short HEAD)" \
+  server python -m scripts.eval_search --cpu-only
+```
+
+- `--cpu-only` hides all GPUs before any model loads (latency as on a server without GPU); omit it to measure with the GPU.
+- Reports are written to `eval/reports/<timestamp>-<device>.json` (git-ignored, they list result paths) unless `--output` is given.
+- `--compare eval/reports/<old>.json` prints the differences to an earlier report and the queries that gained or lost a hit in the top 10.
 
 ---
 

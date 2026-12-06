@@ -110,15 +110,24 @@ functions, without any model or vector store.
 - `tests/test_search_eval.py`: 30 tests, added to the unit list of `run_tests.sh` (it lists test files explicitly). The git-ignore test skips when no `git` binary is available (CI image). Verified non-vacuous: removing the ignore rule, the duplicate check or the MRR formula makes 5 tests fail.
 - Tests (dev machine, scratch venv, Python 3.14): `run_tests.sh` unit 275 passed; integration stops at `TestSearchEndpoints::test_search_returns_200`, which already fails on `origin/feature/search-history` without this change. No real-data run needed for M1.
 
-### M2: Runner against the live search path (Status: PENDING)
+### M2: Runner against the live search path (Status: IMPLEMENTED)
 The command that embeds the queries, calls the search function, times it
 and writes the report.
 
 **Acceptance Criteria:**
-- [ ] Running the command on the example set against the in-memory vector store with the dummy embedding provider writes a report with all fields of the Design; covered by an integration test in `tests/test_search_eval.py`
-- [ ] The command creates no search sessions: the session count in the metadata database is unchanged after a run; covered by a test
-- [ ] With `--cpu-only` the report records device `cpu` and no CUDA device is visible to the process; covered by a test that checks the environment and recorded device
-- [ ] The README's maintenance scripts table lists the command with its options
+- [x] Running the command on the example set against the in-memory vector store with the dummy embedding provider writes a report with all fields of the Design; covered by an integration test in `tests/test_search_eval.py`
+- [x] The command creates no search sessions: the session count in the metadata database is unchanged after a run; covered by a test
+- [x] With `--cpu-only` the report records device `cpu` and no CUDA device is visible to the process; covered by a test that checks the environment and recorded device
+- [x] The README's maintenance scripts table lists the command with its options
+
+**Implementation Details:**
+- `server/scripts/eval_search.py` gained the runner: `force_cpu_only` (sets `CUDA_VISIBLE_DEVICES=""` and `LOSEME_USE_CUDA=false` before any model import), `detect_device`, `git_commit` (`$LOSEME_GIT_COMMIT`, else `git`, else `unknown`; the image has no `.git`), `count_points` (Qdrant `count` on the store's collection, or the in-memory store's size), `run_queries` (one untimed warm-up, then embed + search timed per query), `build_report`, `format_report`, `evaluate` and the `main` CLI (`--set`, `--k`, `--cpu-only`, `--output`, `--compare`; exit code 2 on an invalid set).
+- `evaluate` builds the embedding provider once (timed as `model_load_ms`) and calls the route's `_run_vector_search`, so a later reranker inside it is measured without changes here.
+- Report fields as in the Design, plus `query_count`, per-language aggregates and per-query `latency_ms`. Default output `eval/reports/<timestamp>-<device>.json`.
+- README: table row plus a "Search evaluation" section with the `docker compose run` command; `eval/` is not in the image, so it is mounted (`-v "$PWD/eval:/app/eval"`), and the commit is passed as `LOSEME_GIT_COMMIT`.
+- Format strings avoid nested same-type quotes so the module parses on Python 3.11 (the image's version); checked with a 3.11 interpreter.
+- Tests: 6 runner tests in `tests/test_search_eval.py` (36 in the file). The fixture patches the same builders as `test_api_integration.py`, because importing the search route imports the ingest route, which builds an embedder and store at import time. Verified non-vacuous: making the runner write a session or turning `force_cpu_only` into a no-op makes 3 tests fail.
+- Tests (dev machine, scratch venv): `run_tests.sh` unit 281 passed; integration stops at the known `TestSearchEndpoints::test_search_returns_200`. Full suite 369 passed, 15 failed, identical to the failures on `origin/feature/search-history` without this change. Not yet run inside the Docker image on the GPU machine (first real run is M3).
 
 ### M3: Baseline on the current ColBERT collection (Status: PENDING)
 The user writes the real eval set; baseline reports are taken before

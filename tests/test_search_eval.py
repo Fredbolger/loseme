@@ -3,8 +3,11 @@ test_search_eval.py — search evaluation set (change NO-TICKET.search-eval-set)
 
 M1: eval set loading/validation, matching, metrics, latency stats and report
 comparison. Pure functions: no model, no vector store.
+M2: the runner against the live search path, with InMemoryVectorStore and
+DummyEmbeddingProvider (no Qdrant, no GPU).
 """
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -267,3 +270,130 @@ class TestExampleSet:
             cwd=REPO_ROOT,
         )
         assert result.returncode == 0, "eval/*.local.json must be git-ignored"
+
+
+# ===========================================================================
+# M2: runner against the live search path
+# ===========================================================================
+
+REPORT_FIELDS = {
+    "timestamp", "git_commit", "embedding_model", "vector_storage", "point_count",
+    "device", "k", "query_count", "aggregates", "per_language", "queries",
+}
+AGGREGATE_FIELDS = {
+    "hit@1", "hit@5", "hit@10", "mrr@10",
+    "latency_p50_ms", "latency_p95_ms", "latency_max_ms", "model_load_ms",
+}
+
+
+@pytest.fixture
+def search_env(tmp_path):
+    """In-memory store holding one chunk per example query, dummy embedder,
+    temporary metadata DB with the search history schema."""
+    from unittest.mock import patch
+    from loseme_core.document_models import Chunk
+    from pipeline.embeddings.dummy import DummyEmbeddingProvider
+    from storage.vector_db.in_memory import InMemoryVectorStore
+
+    store = InMemoryVectorStore(dimension=384)
+    embedder = DummyEmbeddingProvider(dimension=384)
+    for i, q in enumerate(load_eval_set(EXAMPLE_SET)):
+        chunk = Chunk(
+            id=f"chunk-{i}", source_type="filesystem",
+            source_path=f"/data/{q.expected[0]}/file.pdf", text=q.query,
+            document_part_id=f"part-{i}", device_id="test-device",
+            unit_locator=f"filesystem:/data/{i}", index=0,
+        )
+        store.add(chunk, embedder.embed_document(q.query))
+
+    db_path = tmp_path / "metadata.db"
+    # Importing the search route imports the route package, whose ingest
+    # module builds a chunker, embedder and store at import time: patch the
+    # builders first (same approach as test_api_integration.py).
+    with patch("storage.metadata_db.db.DB_PATH", db_path), \
+         patch("wiring.build_embedding_provider", return_value=embedder), \
+         patch("storage.vector_db.runtime.get_vector_store", return_value=store), \
+         patch("storage.vector_db.runtime.get_embedding_provider", return_value=embedder), \
+         patch("api.app.routes.search.get_vector_store", return_value=store):
+        from storage.metadata_db.db import init_db
+        from storage.metadata_db.search_sessions import init_search_history_schema
+        init_db()
+        init_search_history_schema()
+        yield {"store": store, "db_path": db_path}
+
+
+def _session_rows(db_path):
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    try:
+        return tuple(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                     for t in ("search_sessions", "session_messages"))
+    finally:
+        conn.close()
+
+
+class TestRunner:
+
+    def test_run_queries_times_each_query_after_warmup(self):
+        from scripts.eval_search import run_queries
+        queries = [EvalQuery("a", "qa", ("hit",)), EvalQuery("b", "qb", ("nope",))]
+        calls = []
+
+        def search(embedding, k):
+            calls.append(embedding)
+            return [{"source_path": "/x/hit"}, {"source_path": "/x/other"}]
+
+        ticks = iter([0.0, 0.5, 1.0, 1.25])
+        results, timings = run_queries(queries, embed=lambda q: q, search=search, k=10,
+                                       clock=lambda: next(ticks))
+        assert calls == ["qa", "qa", "qb"]          # one warm-up call first
+        assert timings == [0.5, 0.25]
+        assert [r["rank"] for r in results] == [1, None]
+        assert results[0]["top_paths"] == ["/x/hit", "/x/other"]
+
+    def test_evaluate_writes_full_report_on_example_set(self, search_env, tmp_path):
+        from scripts.eval_search import main
+        out = tmp_path / "report.json"
+        assert main(["--set", str(EXAMPLE_SET), "--output", str(out)]) == 0
+        report = json.loads(out.read_text())
+        assert REPORT_FIELDS <= report.keys()
+        assert AGGREGATE_FIELDS <= report["aggregates"].keys()
+        assert report["query_count"] == 3
+        assert report["point_count"] == 3
+        assert report["k"] == 10
+        # every example query has its expected chunk in a 3-chunk store
+        assert report["aggregates"]["hit@10"] == pytest.approx(1.0)
+        assert {q["id"] for q in report["queries"]} == {q.id for q in load_eval_set(EXAMPLE_SET)}
+        assert set(report["per_language"]) == {"de", "en"}
+
+    def test_compare_option_prints_comparison(self, search_env, tmp_path, capsys):
+        from scripts.eval_search import main
+        first, second = tmp_path / "a.json", tmp_path / "b.json"
+        assert main(["--set", str(EXAMPLE_SET), "--output", str(first)]) == 0
+        assert main(["--set", str(EXAMPLE_SET), "--output", str(second),
+                     "--compare", str(first)]) == 0
+        assert "gained a hit@10" in capsys.readouterr().out
+
+    def test_run_creates_no_search_sessions(self, search_env, tmp_path):
+        from scripts.eval_search import main
+        before = _session_rows(search_env["db_path"])
+        assert main(["--set", str(EXAMPLE_SET), "--output", str(tmp_path / "r.json")]) == 0
+        assert _session_rows(search_env["db_path"]) == before
+
+    def test_cpu_only_hides_gpus_and_records_cpu(self, search_env, tmp_path, monkeypatch):
+        from scripts.eval_search import detect_device, main
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")   # restored after the test
+        monkeypatch.setenv("LOSEME_USE_CUDA", "true")
+        out = tmp_path / "cpu.json"
+        assert main(["--set", str(EXAMPLE_SET), "--cpu-only", "--output", str(out)]) == 0
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
+        assert os.environ["LOSEME_USE_CUDA"] == "false"
+        assert detect_device() == "cpu"
+        assert json.loads(out.read_text())["device"] == "cpu"
+
+    def test_invalid_set_exits_with_error(self, tmp_path, capsys):
+        from scripts.eval_search import main
+        bad = tmp_path / "bad.json"
+        bad.write_text(json.dumps({"queries": []}))
+        assert main(["--set", str(bad)]) == 2
+        assert "no queries" in capsys.readouterr().err
