@@ -110,7 +110,7 @@ functions, without any model or vector store.
 - `tests/test_search_eval.py`: 30 tests, added to the unit list of `run_tests.sh` (it lists test files explicitly). The git-ignore test skips when no `git` binary is available (CI image). Verified non-vacuous: removing the ignore rule, the duplicate check or the MRR formula makes 5 tests fail.
 - Tests (dev machine, scratch venv, Python 3.14): `run_tests.sh` unit 275 passed; integration stops at `TestSearchEndpoints::test_search_returns_200`, which already fails on `origin/feature/search-history` without this change. No real-data run needed for M1.
 
-### M2: Runner against the live search path (Status: IMPLEMENTED)
+### M2: Runner against the live search path (Status: ✅ DONE)
 The command that embeds the queries, calls the search function, times it
 and writes the report.
 
