@@ -1,0 +1,127 @@
+---
+ticket: NO-TICKET
+title: Search evaluation set
+status: approved
+scope: python
+decision: NO-TICKET.vector-storage-size
+affects: []
+supersedes: []
+created: 2026-12-06
+---
+
+# Search evaluation set
+
+## Motivation
+NO-TICKET.vector-storage-size drops the stored ColBERT vectors and may add
+a CPU reranker. Its MUSTs require that search quality does not drop
+noticeably and that a search stays within about one second on the CPU
+server. Neither can be judged without a fixed set of real queries and a
+repeatable measurement, and the baseline must be taken on today's ColBERT
+collection before it is replaced.
+
+## Scope
+In scope:
+- A JSON format for an evaluation set: real queries, each with one or more
+  expected documents named by a fragment of their source path (a file path
+  part or an email's Message-ID).
+- A command that runs every query through the same search path as
+  `POST /search` (query embedding, vector search, and any later rerank)
+  inside the server container, and reports hit rate in the top 10, mean
+  reciprocal rank and search latency.
+- Forcing CPU-only execution for the measurement, so latency can be
+  measured on the GPU machine as a stand-in for the CPU server.
+- A JSON report per run and a comparison of two reports.
+- The personal eval set stays out of git; the repo gets a made-up example.
+- A baseline report on the current ColBERT collection.
+
+Out of scope:
+- Changing search behavior, the vector store or the API.
+- Search history and the semantic cache: the command does not create
+  search sessions.
+- Fixing `POST /search` building a new embedding provider (and loading the
+  model) on every request: a separate change, done before the 1-second
+  check of NO-TICKET.vector-storage-size (user, 2026-12-06). Until then the
+  eval command reports model load time separately.
+- LLM answers.
+
+## Delta
+None — no behavior change.
+
+## Design
+Follows NO-TICKET.vector-storage-size ("Resulting changes": search-eval-set).
+
+- **Eval set file**: JSON, default path `eval/search_eval.local.json`
+  (git-ignored via `eval/*.local.json`); a committed
+  `eval/search_eval.example.json` shows the format with made-up entries:
+  `{"queries": [{"id": "tax-2024", "query": "Steuerbescheid 2024",
+  "expected": ["Steuer/2024/Bescheid"], "lang": "de"}]}`. `id` is unique,
+  `expected` is non-empty, `lang` optional (for per-language breakdown).
+- **Matching**: a result matches if any `expected` fragment is a substring
+  of its `source_path`. A query hits at k if one of its top-k results
+  matches; its reciprocal rank is 1/rank of the first match (0 if none).
+- **Search path**: the command embeds each query once with the configured
+  provider and calls the same internal search function `POST /search` uses,
+  so a later reranker is measured automatically; it does not call the HTTP
+  route, so no search sessions or cache entries are written. The embedding
+  provider is built once before the timed loop (the route currently
+  rebuilds it per request; that cost is reported separately as model load
+  time, not hidden).
+- **Latency**: per query, wall time of embed + search; one untimed warm-up
+  query; report p50, p95 and max.
+- **CPU only**: `--cpu-only` hides all GPUs before any model is loaded
+  (`CUDA_VISIBLE_DEVICES` empty) and records the device actually used in
+  the report. `LOSEME_USE_CUDA=false` alone is not enough: the BGE-M3
+  provider computes its device but does not pass it to the model.
+- **Report**: JSON with timestamp, git commit, embedding model, vector
+  storage, collection point count, device, k, per-query results (rank of
+  first match, top-k source paths) and aggregates (hit@1, hit@5, hit@10,
+  MRR@10, latency p50/p95/max, model load time). `--compare old.json`
+  prints aggregate differences and queries that gained or lost a hit at 10.
+- **Invocation**: `docker compose -f docker-compose.server.yml run --rm
+  server python -m scripts.eval_search [--set …] [--cpu-only] [--output …]
+  [--compare …]`; the module lives in `server/scripts/` like the other
+  maintenance scripts. Pure functions (loading, matching, metrics,
+  comparison) are separate from the search call so they are unit-testable.
+
+Alternatives considered:
+- Calling `POST /search` over HTTP: rejected, it writes search history and
+  may answer from the semantic cache.
+- Expected documents as document part IDs: rejected by the user as tedious;
+  path fragments are readable and stable across re-indexing.
+- YAML for the set: no YAML library in the server image; JSON needs none.
+
+## Milestones
+
+### M1: Eval set format and metrics (Status: PENDING)
+Loading, validation, matching, metrics and report comparison as pure
+functions, without any model or vector store.
+
+**Acceptance Criteria:**
+- [ ] Loading rejects a set with a duplicate `id`, an empty `expected` list or a missing `query`, naming the offending entry; covered by tests in `tests/test_search_eval.py`
+- [ ] hit@1/5/10 and MRR@10 are computed correctly for fixed fake results (match at rank 1, at rank 7, no match, several expected fragments); covered by tests
+- [ ] Latency aggregates (p50, p95, max) are correct for a fixed list of timings; covered by a test
+- [ ] Comparing two reports lists the aggregate differences and the queries that gained or lost a hit at 10; covered by a test
+- [ ] `eval/search_eval.example.json` exists, loads without errors, and contains no real personal data; `eval/*.local.json` is git-ignored (`git check-ignore eval/search_eval.local.json` succeeds)
+
+### M2: Runner against the live search path (Status: PENDING)
+The command that embeds the queries, calls the search function, times it
+and writes the report.
+
+**Acceptance Criteria:**
+- [ ] Running the command on the example set against the in-memory vector store with the dummy embedding provider writes a report with all fields of the Design; covered by an integration test in `tests/test_search_eval.py`
+- [ ] The command creates no search sessions: the session count in the metadata database is unchanged after a run; covered by a test
+- [ ] With `--cpu-only` the report records device `cpu` and no CUDA device is visible to the process; covered by a test that checks the environment and recorded device
+- [ ] The README's maintenance scripts table lists the command with its options
+
+### M3: Baseline on the current ColBERT collection (Status: PENDING)
+The user writes the real eval set; baseline reports are taken before
+NO-TICKET.dense-sparse-collection replaces the collection.
+
+**Acceptance Criteria:**
+- [ ] `eval/search_eval.local.json` holds 20–30 real German and English queries with expected documents (manual)
+- [ ] A baseline report on the current BGE-M3 hybrid collection exists, run on the GPU machine with `--cpu-only` (manual)
+- [ ] A second baseline report on the same machine with the GPU enabled exists, to separate model speed from CPU speed (manual)
+
+## Follow-ups
+
+## Open questions

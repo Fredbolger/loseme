@@ -4,7 +4,7 @@ title: Embedding model and vector storage size
 status: accepted
 supersedes: []
 superseded_by:
-yields: []
+yields: [NO-TICKET.search-eval-set]
 created: 2026-12-06
 decided: 2026-12-06
 ---
