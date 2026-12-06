@@ -1,0 +1,1080 @@
+#!/usr/bin/env python3
+"""Validate the format of living specs, change specs and design decisions.
+
+Checks every file in develop/specs, develop/changes, develop/archive and
+develop/decisions against the formats defined in develop/WORKFLOW.md
+("Format rules"), plus the cross-references between them.
+
+Usage:
+    develop/scripts/check [--strict] [--root REPO_ROOT]
+
+Exit code 0 if there are no errors (warnings are allowed unless --strict),
+1 otherwise. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+# --------------------------------------------------------------------------
+# Format constants (keep in sync with develop/WORKFLOW.md, "Format rules")
+# --------------------------------------------------------------------------
+
+TICKET = r"(?:[A-Z][A-Z0-9]*-\d+|NO-TICKET)"
+SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+TICKET_RE = re.compile(rf"^{TICKET}$")
+DOC_FILE = re.compile(rf"^({TICKET})\.({SLUG})\.md$")      # changes/ archive/ decisions/
+SPEC_FILE = re.compile(rf"^{SLUG}\.md$")
+
+REQ_ID = r"[A-Z][A-Z0-9]*-\d{3}"
+REQ_HEAD = re.compile(rf"^({REQ_ID}):\s+(\S.*)$")
+OPTION_HEAD = re.compile(r"^([A-Z]):\s+(\S.*)$")
+MILESTONE_HEAD = re.compile(
+    r"^(M\d+(?:[a-z]|-[a-z0-9]+(?:-[a-z0-9]+)*)?):\s+(\S.*?)\s+\(Status:\s+(.+?)\)$")
+DELTA_FILE_HEAD = re.compile(rf"^(develop/specs/{SLUG}\.md)(\s+\(NEW SPEC\))?$")
+
+CHECKBOX = re.compile(r"^- \[( |x)\] \S")
+HISTORY = re.compile(r"^- (\S+?):\s+\S")
+CRITERION = re.compile(r"^- (MUST|SHOULD|COULD|WON'T):\s+\S")
+LOG_ENTRY = re.compile(r"^- \d{4}-\d{2}-\d{2}:\s+\S")
+CHOSEN = re.compile(r"^\*\*Chosen:\*\*\s+([A-Z])\b")
+
+L_SCENARIOS = "**Scenarios:**"
+L_BEFORE, L_AFTER, L_REASON = "**Before:**", "**After:**", "**Reason:**"
+L_CRITERIA, L_DETAILS = "**Acceptance Criteria:**", "**Implementation Details:**"
+L_PROS, L_CONS, L_REJECTED = "**Pros:**", "**Cons:**", "**Rejected:**"
+
+SPEC_SECTIONS = ["Purpose", "Requirements", "History"]
+CHANGE_SECTIONS = ["Motivation", "Scope", "Delta", "Design", "Milestones",
+                   "Follow-ups", "Open questions"]
+DECISION_SECTIONS = ["Context", "Criteria", "Options", "Evaluation", "Open questions",
+                     "Decision log", "Decision", "Consequences", "Resulting changes"]
+
+CHANGE_REQUIRED = ["ticket", "title", "status", "scope", "affects", "supersedes", "created"]
+CHANGE_OPTIONAL = ["decision", "archived", "superseded_by"]
+# The scopes a change may name; they decide the tests and the VERSION bumps. Read from the table in the section
+# "## Scope, tests and versioning" of develop/WORKFLOW.md (rows starting with "| `<scope>` |"), see load_scopes().
+# Empty set = no such table: any kebab-case value is accepted.
+SCOPES: set[str] = set()
+SCOPE_ROW = re.compile(r"^\|\s*`([a-z0-9]+(?:-[a-z0-9]+)*)`\s*\|")
+
+
+def load_scopes(root: Path) -> set[str]:
+    wf = root / "develop" / "WORKFLOW.md"
+    if not wf.is_file():
+        return set()
+    scopes: set[str] = set()
+    in_section = False
+    for line in wf.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            in_section = line.strip().lower().startswith("## scope")
+            continue
+        if in_section:
+            m = SCOPE_ROW.match(line)
+            if m:
+                scopes.add(m.group(1))
+    scopes.discard("scope")  # the header row of the table
+    return scopes
+CHANGE_LIST_KEYS = {"affects", "supersedes"}
+ACTIVE_STATUSES = {"draft", "approved", "in-progress", "implemented", "abandoned"}
+ARCHIVE_STATUSES = {"archived", "abandoned"}
+
+LEGACY_REQUIRED = ["title", "status"]
+LEGACY_OPTIONAL = ["ticket", "scope", "superseded_by", "created", "archived"]
+LEGACY_STATUSES = {"implemented", "partially-superseded", "superseded"}
+
+DECISION_REQUIRED = ["ticket", "title", "status", "supersedes", "superseded_by",
+                     "yields", "created", "decided"]
+DECISION_LIST_KEYS = {"supersedes", "yields"}
+DECISION_STATUSES = {"exploring", "accepted", "rejected", "superseded"}
+
+DONE = "✅ DONE"
+MILESTONE_STATES = {"PENDING", "IMPLEMENTING", "IMPLEMENTED", DONE,
+                    "PARTIALLY_DONE", "SKIPPED", "POSTPONED"}
+COMPLETE_STATES = {DONE, "SKIPPED"}
+NEEDS_DETAILS = {"IMPLEMENTED", DONE, "PARTIALLY_DONE"}
+
+IGNORED_FILES = {".gitkeep", ".DS_Store"}
+
+
+# --------------------------------------------------------------------------
+# Reporting
+# --------------------------------------------------------------------------
+
+@dataclass
+class Finding:
+    level: str
+    path: str
+    line: int
+    msg: str
+
+
+class Report:
+    def __init__(self) -> None:
+        self.findings: list[Finding] = []
+
+    def error(self, path: str, line: int, msg: str) -> None:
+        self.findings.append(Finding("error", path, line, msg))
+
+    def warn(self, path: str, line: int, msg: str) -> None:
+        self.findings.append(Finding("warning", path, line, msg))
+
+    def count(self, level: str) -> int:
+        return sum(1 for f in self.findings if f.level == level)
+
+    def print(self) -> None:
+        for f in sorted(self.findings, key=lambda f: (f.path, f.line, f.level)):
+            print(f"{f.path}:{f.line}: {f.level}: {f.msg}")
+
+
+# --------------------------------------------------------------------------
+# Markdown parsing
+# --------------------------------------------------------------------------
+
+FENCE = re.compile(r"^\s*(```|~~~)")
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
+
+
+@dataclass
+class Heading:
+    level: int
+    text: str
+    line: int          # 1-based line number of the heading
+    idx: int           # index in Doc.headings
+
+
+@dataclass
+class Doc:
+    path: Path
+    rel: str
+    lines: list[str]
+    meta: dict[str, object] = field(default_factory=dict)
+    meta_line: dict[str, int] = field(default_factory=dict)
+    has_frontmatter: bool = False
+    body_start: int = 0  # 0-based index of first line after frontmatter
+    headings: list[Heading] = field(default_factory=list)
+
+    @property
+    def stem(self) -> str:
+        return self.path.name[:-3] if self.path.name.endswith(".md") else self.path.name
+
+    def end_of(self, h: Heading) -> int:
+        """Index (into headings) of the first heading after h's subtree."""
+        for j in range(h.idx + 1, len(self.headings)):
+            if self.headings[j].level <= h.level:
+                return j
+        return len(self.headings)
+
+    def descendants(self, h: Heading) -> list[Heading]:
+        return self.headings[h.idx + 1:self.end_of(h)]
+
+    def children(self, h: Heading) -> list[Heading]:
+        return [c for c in self.descendants(h) if c.level == h.level + 1]
+
+    def _line_after(self, k: int) -> int:
+        return self.headings[k].line - 1 if k < len(self.headings) else len(self.lines)
+
+    def own_body(self, h: Heading) -> list[tuple[int, str]]:
+        """Lines directly under h, up to the next heading of any level."""
+        start, stop = h.line, self._line_after(h.idx + 1)
+        return [(i + 1, self.lines[i]) for i in range(start, stop)]
+
+    def subtree_body(self, h: Heading) -> list[tuple[int, str]]:
+        """All lines under h including nested headings, up to h's next sibling."""
+        start, stop = h.line, self._line_after(self.end_of(h))
+        return [(i + 1, self.lines[i]) for i in range(start, stop)]
+
+
+def strip_comments(body: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Drop HTML comments (<!-- ... -->), which templates use as hints."""
+    out, in_comment = [], False
+    for n, t in body:
+        s = t
+        if in_comment:
+            if "-->" in s:
+                s = s.split("-->", 1)[1]
+                in_comment = False
+            else:
+                continue
+        while "<!--" in s:
+            before, rest = s.split("<!--", 1)
+            if "-->" in rest:
+                s = before + rest.split("-->", 1)[1]
+            else:
+                s = before
+                in_comment = True
+                break
+        out.append((n, s))
+    return out
+
+
+def content(body: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    return [(n, t) for n, t in strip_comments(body) if t.strip()]
+
+
+def normalize(text: str) -> str:
+    return " ".join(text.split())
+
+
+def is_continuation(t: str) -> bool:
+    return t.startswith((" ", "\t"))
+
+
+def parse_doc(path: Path, root: Path, rep: Report) -> Doc:
+    rel = str(path.relative_to(root))
+    doc = Doc(path=path, rel=rel, lines=path.read_text(encoding="utf-8").splitlines())
+    parse_frontmatter(doc, rep)
+    in_fence = False
+    for i in range(doc.body_start, len(doc.lines)):
+        line = doc.lines[i]
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = HEADING.match(line)
+        if m:
+            doc.headings.append(Heading(len(m.group(1)), m.group(2), i + 1, len(doc.headings)))
+    if in_fence:
+        rep.error(rel, len(doc.lines), "unclosed code fence")
+    return doc
+
+
+def parse_frontmatter(doc: Doc, rep: Report) -> None:
+    lines = doc.lines
+    if not lines or lines[0].strip() != "---":
+        return
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        rep.error(doc.rel, 1, "frontmatter is not closed with '---'")
+        return
+    doc.has_frontmatter = True
+    doc.body_start = end + 1
+    for i in range(1, end):
+        raw = re.sub(r"\s+#\s.*$", "", lines[i]).rstrip()  # strip "  # comment"
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        m = re.match(r"^([a-z_]+):(?:\s+(.*))?$", raw)
+        if not m:
+            rep.error(doc.rel, i + 1, f"cannot parse frontmatter line: {lines[i]!r} "
+                                      "(expected 'key: value' or 'key: [a, b]')")
+            continue
+        key, val = m.group(1), (m.group(2) or "").strip()
+        if key in doc.meta:
+            rep.error(doc.rel, i + 1, f"duplicate frontmatter key '{key}'")
+        value: object
+        if val.startswith("["):
+            if not val.endswith("]"):
+                rep.error(doc.rel, i + 1, f"'{key}': list must be written inline as [a, b]")
+                value = []
+            else:
+                inner = val[1:-1].strip()
+                value = [unquote(x.strip()) for x in inner.split(",")] if inner else []
+        else:
+            value = unquote(val)
+        doc.meta[key] = value
+        doc.meta_line[key] = i + 1
+
+
+def unquote(s: str) -> str:
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        return s[1:-1]
+    return s
+
+
+# --------------------------------------------------------------------------
+# Shared checks
+# --------------------------------------------------------------------------
+
+def mline(doc: Doc, key: str) -> int:
+    return doc.meta_line.get(key, 1)
+
+
+def meta_str(doc: Doc, key: str) -> str:
+    v = doc.meta.get(key, "")
+    return v if isinstance(v, str) else ""
+
+
+def meta_list(doc: Doc, key: str) -> list[str]:
+    v = doc.meta.get(key, [])
+    return v if isinstance(v, list) else []
+
+
+def check_keys(doc: Doc, rep: Report, required: list[str], optional: list[str],
+               list_keys: set[str]) -> None:
+    if not doc.has_frontmatter:
+        rep.error(doc.rel, 1, "missing YAML frontmatter (--- ... ---) at the top of the file")
+        return
+    for key in required:
+        if key not in doc.meta:
+            rep.error(doc.rel, 1, f"frontmatter: missing key '{key}'")
+    for key in doc.meta:
+        if key not in required and key not in optional:
+            rep.warn(doc.rel, mline(doc, key), f"frontmatter: unknown key '{key}'")
+    for key in list_keys:
+        if key in doc.meta and not isinstance(doc.meta[key], list):
+            rep.error(doc.rel, mline(doc, key), f"frontmatter: '{key}' must be a list, e.g. [] or [a, b]")
+    for key, value in doc.meta.items():
+        if key not in list_keys and isinstance(value, list):
+            rep.error(doc.rel, mline(doc, key), f"frontmatter: '{key}' must be a single value, not a list")
+    if "title" in doc.meta and not meta_str(doc, "title"):
+        rep.error(doc.rel, mline(doc, "title"), "frontmatter: title must not be empty")
+
+
+def check_date(doc: Doc, rep: Report, key: str, required: bool) -> None:
+    v = meta_str(doc, key)
+    if not v:
+        if required:
+            rep.error(doc.rel, mline(doc, key), f"frontmatter: '{key}' must be a date YYYY-MM-DD")
+        return
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            raise ValueError
+        date.fromisoformat(v)
+    except ValueError:
+        rep.error(doc.rel, mline(doc, key), f"frontmatter: '{key}' is not a valid date YYYY-MM-DD: {v!r}")
+
+
+def check_file_name(doc: Doc, rep: Report, kind: str) -> None:
+    """<TICKET>.<title>.md, and frontmatter 'ticket' equal to the file's ticket."""
+    m = DOC_FILE.match(doc.path.name)
+    if not m:
+        rep.error(doc.rel, 1, f"{kind} file name must be '<TICKET>.<title>.md': TICKET a key like "
+                              "'ABC-123' or 'NO-TICKET', title kebab-case (e.g. 'PROJ-123.mfa.md')")
+        return
+    ticket = meta_str(doc, "ticket")
+    if "ticket" in doc.meta:
+        if not TICKET_RE.match(ticket):
+            rep.error(doc.rel, mline(doc, "ticket"), f"frontmatter: ticket must be like 'ABC-123' or 'NO-TICKET', got {ticket!r}")
+        elif ticket != m.group(1):
+            rep.error(doc.rel, mline(doc, "ticket"), f"frontmatter ticket {ticket} does not match file name ({m.group(1)})")
+
+
+def check_title_h1(doc: Doc, rep: Report, check_title: bool) -> None:
+    h1s = [h for h in doc.headings if h.level == 1]
+    if len(h1s) != 1:
+        rep.error(doc.rel, h1s[1].line if len(h1s) > 1 else 1,
+                  f"expected exactly one '# ' title heading, found {len(h1s)}")
+    if not h1s:
+        return
+    first_text = next((i for i in range(doc.body_start, len(doc.lines)) if doc.lines[i].strip()), None)
+    if first_text is not None and first_text + 1 != h1s[0].line:
+        rep.error(doc.rel, first_text + 1, "the '# ' title heading must be the first line after the frontmatter")
+    title = meta_str(doc, "title")
+    if check_title and title and normalize(h1s[0].text) != normalize(title):
+        rep.error(doc.rel, h1s[0].line, f"title heading must be '# {title}' (the frontmatter title)")
+
+
+def check_sections(doc: Doc, rep: Report, expected: list[str]) -> dict[str, Heading]:
+    """H2 headings must be exactly `expected`, in that order."""
+    h2s = [h for h in doc.headings if h.level == 2]
+    found = [h.text for h in h2s]
+    if found != expected:
+        missing = [s for s in expected if s not in found]
+        extra = [s for s in found if s not in expected]
+        parts = []
+        if missing:
+            parts.append("missing: " + ", ".join(missing))
+        if extra:
+            parts.append("unexpected: " + ", ".join(extra))
+        if not missing and not extra:
+            parts.append("wrong order or duplicates")
+        rep.error(doc.rel, h2s[0].line if h2s else 1,
+                  "sections ('## ') must be exactly: " + ", ".join(expected) + " (" + "; ".join(parts) + ")")
+    for h in doc.headings:
+        if h.level > 2 and not any(p.level == 2 for p in doc.headings[:h.idx]):
+            rep.error(doc.rel, h.line, "heading appears before the first '## ' section")
+    return {h.text: h for h in h2s}
+
+
+def no_subheadings(doc: Doc, rep: Report, h: Heading) -> None:
+    for d in doc.descendants(h):
+        rep.error(doc.rel, d.line, f"no sub-headings allowed under '{h.text}'")
+
+
+def check_scenarios(doc: Doc, rep: Report, body: list[tuple[int, str]], where: str, line: int) -> None:
+    """A '**Scenarios:**' block of '- Given … / When … / Then …' items, last in the requirement."""
+    body = content(body)
+    idx = next((k for k, (_, t) in enumerate(body) if t.strip() == L_SCENARIOS), None)
+    if idx is None:
+        rep.warn(doc.rel, line, f"{where}: no '{L_SCENARIOS}' block (Given/When/Then)")
+        return
+    items: list[tuple[int, list[str]]] = []
+    for n, t in body[idx + 1:]:
+        s = t.strip()
+        if s.startswith("- "):
+            items.append((n, [s[2:].strip()]))
+        elif items and is_continuation(t):
+            items[-1][1].append(s)
+        else:
+            rep.error(doc.rel, n, f"{where}: after '{L_SCENARIOS}' only '- Given …' items "
+                                  "(with indented 'When …'/'Then …' lines) are allowed; "
+                                  "put the scenarios last")
+            return
+    if not items:
+        rep.error(doc.rel, body[idx][0], f"{where}: '{L_SCENARIOS}' block is empty")
+    for n, parts in items:
+        words = [p.split()[0] for p in parts if p.split()]
+        try:
+            ok = words[0] == "Given" and words.index("When") < words.index("Then")
+        except ValueError:
+            ok = False
+        if not ok:
+            rep.error(doc.rel, n, f"{where}: scenario must be 'Given …' then 'When …' then 'Then …' "
+                                  "(each starting a line; 'And …' allowed in between)")
+
+
+# --------------------------------------------------------------------------
+# Living specs
+# --------------------------------------------------------------------------
+
+@dataclass
+class Requirement:
+    rid: str
+    line: int
+    body: str  # normalized text below the heading
+
+
+@dataclass
+class Spec:
+    doc: Doc
+    prefix: str | None = None
+    reqs: dict[str, Requirement] = field(default_factory=dict)
+    history: list[tuple[int, str]] = field(default_factory=list)
+
+
+def check_spec(doc: Doc, rep: Report) -> Spec:
+    spec = Spec(doc)
+    if not SPEC_FILE.match(doc.path.name):
+        rep.error(doc.rel, 1, "living spec file name must be '<capability>.md' in kebab-case")
+    if doc.has_frontmatter:
+        rep.error(doc.rel, 1, "living specs have no frontmatter (and no status): everything in specs/ is true now")
+    check_title_h1(doc, rep, check_title=False)
+    sections = check_sections(doc, rep, SPEC_SECTIONS)
+
+    if "Purpose" in sections:
+        if not content(doc.own_body(sections["Purpose"])):
+            rep.error(doc.rel, sections["Purpose"].line, "'Purpose' must not be empty")
+        no_subheadings(doc, rep, sections["Purpose"])
+
+    if "Requirements" in sections:
+        reqs = sections["Requirements"]
+        for n, _ in content(doc.own_body(reqs))[:1]:
+            rep.error(doc.rel, n, "text directly under 'Requirements' is not allowed; "
+                                  "use '### PREFIX-NNN: Title' requirement headings")
+        for h in doc.descendants(reqs):
+            if h.level != 3:
+                rep.error(doc.rel, h.line, "only '### PREFIX-NNN: Title' headings are allowed under 'Requirements'")
+                continue
+            m = REQ_HEAD.match(h.text)
+            if not m:
+                rep.error(doc.rel, h.line, f"requirement heading must be '### PREFIX-NNN: Title', got '{h.text}'")
+                continue
+            rid = m.group(1)
+            prefix = rid.rsplit("-", 1)[0]
+            if spec.prefix is None:
+                spec.prefix = prefix
+            elif prefix != spec.prefix:
+                rep.error(doc.rel, h.line, f"requirement {rid}: all IDs in a spec share one prefix ('{spec.prefix}')")
+            if rid in spec.reqs:
+                rep.error(doc.rel, h.line, f"duplicate requirement ID {rid}")
+            body = doc.subtree_body(h)
+            if not content(body):
+                rep.error(doc.rel, h.line, f"requirement {rid} has no text")
+            check_scenarios(doc, rep, body, f"requirement {rid}", h.line)
+            spec.reqs[rid] = Requirement(rid, h.line, normalize("\n".join(t for _, t in strip_comments(body))))
+
+    if "History" in sections:
+        no_subheadings(doc, rep, sections["History"])
+        for n, t in content(doc.own_body(sections["History"])):
+            m = HISTORY.match(t)
+            if m:
+                spec.history.append((n, m.group(1)))
+            else:
+                rep.error(doc.rel, n, "History entries must read '- <change-id>: <title> (<IDs>)'")
+    return spec
+
+
+# --------------------------------------------------------------------------
+# Change specs
+# --------------------------------------------------------------------------
+
+@dataclass
+class DeltaReq:
+    kind: str          # ADDED | MODIFIED | REMOVED
+    rid: str
+    line: int
+    before: str = ""   # normalized, MODIFIED only
+
+
+@dataclass
+class DeltaFile:
+    spec_path: str     # repo-relative, e.g. develop/specs/auth.md
+    new_spec: bool
+    line: int
+    reqs: list[DeltaReq] = field(default_factory=list)
+
+
+@dataclass
+class Change:
+    doc: Doc
+    cid: str           # file stem, e.g. PROJ-123.mfa
+    status: str
+    location: str      # changes | archive | legacy
+    delta: list[DeltaFile] = field(default_factory=list)
+    criteria_text: str = ""  # all acceptance criteria, for Delta-ID coverage
+
+
+def check_scope(doc: Doc, rep: Report) -> None:
+    scope = meta_str(doc, "scope")
+    if "scope" in doc.meta and not SCOPES:
+        if not re.match(rf"^{SLUG}$", scope or ""):
+            rep.error(doc.rel, mline(doc, "scope"), f"scope {scope!r} must be kebab-case")
+    elif "scope" in doc.meta and scope not in SCOPES:
+        rep.error(doc.rel, mline(doc, "scope"),
+                  f"scope {scope!r} not allowed (allowed: {', '.join(sorted(SCOPES))})")
+
+
+def check_change(doc: Doc, rep: Report, location: str) -> Change:
+    status = meta_str(doc, "status")
+    change = Change(doc, doc.stem, status, location)
+
+    if location == "legacy":
+        # Pre-workflow documents: any file name, only frontmatter is checked.
+        check_keys(doc, rep, LEGACY_REQUIRED, LEGACY_OPTIONAL, set())
+        if "status" in doc.meta and status not in LEGACY_STATUSES:
+            rep.error(doc.rel, mline(doc, "status"),
+                      f"status {status!r} not allowed in archive/legacy/ (allowed: {', '.join(sorted(LEGACY_STATUSES))})")
+        for key in ("created", "archived"):
+            check_date(doc, rep, key, required=False)
+        check_scope(doc, rep)
+        return change
+
+    check_file_name(doc, rep, "change spec")
+    check_keys(doc, rep, CHANGE_REQUIRED, CHANGE_OPTIONAL, CHANGE_LIST_KEYS)
+    allowed = ACTIVE_STATUSES if location == "changes" else ARCHIVE_STATUSES
+    if "status" in doc.meta and status not in allowed:
+        rep.error(doc.rel, mline(doc, "status"),
+                  f"status {status!r} not allowed in {location}/ (allowed: {', '.join(sorted(allowed))})")
+    check_date(doc, rep, "created", required=True)
+    check_scope(doc, rep)
+    if location == "archive":
+        check_date(doc, rep, "archived", required=True)
+    elif "archived" in doc.meta:
+        rep.error(doc.rel, mline(doc, "archived"), "'archived' is set by /sync when moving to archive/")
+    if location == "changes" and meta_str(doc, "superseded_by"):
+        rep.error(doc.rel, mline(doc, "superseded_by"), "'superseded_by' only applies to archived changes")
+
+    check_title_h1(doc, rep, check_title=True)
+    sections = check_sections(doc, rep, CHANGE_SECTIONS)
+
+    for name in ("Motivation", "Scope"):
+        if name in sections and not content(doc.subtree_body(sections[name])):
+            rep.error(doc.rel, sections[name].line, f"'{name}' must not be empty")
+
+    if "Delta" in sections:
+        parse_delta(doc, rep, sections["Delta"], change)
+        affects = meta_list(doc, "affects")
+        delta_files = [d.spec_path for d in change.delta]
+        if "affects" in doc.meta and sorted(set(affects)) != sorted(set(delta_files)):
+            rep.error(doc.rel, mline(doc, "affects"),
+                      f"'affects' {affects} must list exactly the spec files in the Delta {delta_files}")
+
+    if "Milestones" in sections:
+        check_milestones(doc, rep, sections["Milestones"], change)
+    return change
+
+
+def check_milestones(doc: Doc, rep: Report, ms: Heading, change: Change) -> None:
+    for n, _ in content(doc.own_body(ms))[:1]:
+        rep.error(doc.rel, n, "text directly under 'Milestones' is not allowed; "
+                              "use '### M1: Title (Status: PENDING)' headings")
+    for d in doc.descendants(ms):
+        if d.level != 3:
+            rep.error(doc.rel, d.line, "no headings allowed inside a milestone")
+    milestones = doc.children(ms)
+    if not milestones:
+        rep.error(doc.rel, ms.line, "at least one milestone '### M1: Title (Status: PENDING)' is required")
+    seen: set[str] = set()
+    states: list[str] = []
+    criteria: list[str] = []
+    for h in milestones:
+        m = MILESTONE_HEAD.match(h.text)
+        if not m:
+            rep.error(doc.rel, h.line, f"milestone heading must be '### M<n>: Title (Status: <STATE>)', got '{h.text}'")
+            continue
+        mid, _, state = m.groups()
+        where = f"milestone {mid}"
+        if mid in seen:
+            rep.error(doc.rel, h.line, f"duplicate milestone ID {mid}")
+        seen.add(mid)
+        if state not in MILESTONE_STATES:
+            hint = f" (write '{DONE}')" if state == "DONE" else ""
+            rep.error(doc.rel, h.line, f"{where}: unknown status '{state}'{hint}; allowed: "
+                                       + ", ".join(sorted(MILESTONE_STATES)))
+            continue
+        states.append(state)
+
+        body = content(doc.subtree_body(h))
+        labels = [t.strip() for _, t in body]
+        ci = labels.index(L_CRITERIA) if L_CRITERIA in labels else None
+        di = labels.index(L_DETAILS) if L_DETAILS in labels else None
+        if ci is None:
+            rep.error(doc.rel, h.line, f"{where}: missing '{L_CRITERIA}' (alone on its line)")
+            continue
+        if di is not None and di < ci:
+            rep.error(doc.rel, body[di][0], f"{where}: '{L_DETAILS}' must come after the acceptance criteria")
+            continue
+        checked = unchecked = 0
+        for n, t in body[ci + 1:di if di is not None else len(body)]:
+            if CHECKBOX.match(t):
+                checked += t.startswith("- [x]")
+                unchecked += t.startswith("- [ ]")
+                criteria.append(t)
+            elif is_continuation(t) and checked + unchecked:
+                criteria.append(t)
+            else:
+                rep.error(doc.rel, n, f"{where}: under '{L_CRITERIA}' only checkbox lines '- [ ] …' are allowed "
+                                      "(put prose in the description above)")
+        if checked + unchecked == 0:
+            rep.error(doc.rel, body[ci][0], f"{where}: at least one acceptance criterion '- [ ] …' is required")
+        if state in ("IMPLEMENTED", DONE) and unchecked:
+            rep.error(doc.rel, h.line, f"{where}: status {state} requires all criteria checked ([x]), {unchecked} unchecked")
+        if state not in ("IMPLEMENTED", DONE, "PARTIALLY_DONE") and checked:
+            rep.error(doc.rel, h.line, f"{where}: status {state} requires all criteria unchecked ([ ])")
+        if state in NEEDS_DETAILS:
+            if di is None or di == len(body) - 1:
+                rep.error(doc.rel, h.line, f"{where}: status {state} requires a non-empty '{L_DETAILS}'")
+    change.criteria_text = "\n".join(criteria)
+
+    status = change.status
+    if status in ("draft", "approved") and any(s != "PENDING" for s in states):
+        rep.error(doc.rel, ms.line, f"status '{status}': all milestones must be PENDING")
+    if status in ("implemented", "archived") and any(s not in COMPLETE_STATES for s in states):
+        rep.error(doc.rel, ms.line, f"status '{status}': all milestones must be '{DONE}' or SKIPPED")
+    if status == "in-progress" and states and all(s in COMPLETE_STATES for s in states):
+        rep.warn(doc.rel, ms.line, "all milestones are done; set status 'implemented'")
+
+
+def parse_delta(doc: Doc, rep: Report, delta: Heading, change: Change) -> None:
+    files = doc.children(delta)
+    own = content(doc.own_body(delta))
+    says_none = bool(own) and re.match(r"(?i)^none\b", own[0][1].strip())
+    if not files:
+        if not says_none:
+            rep.error(doc.rel, delta.line, "Delta needs '### develop/specs/<capability>.md' sections, "
+                                           "or the line 'None — no behavior change.' for a pure refactor")
+        return
+    if says_none:
+        rep.error(doc.rel, own[0][0], "Delta says 'None' but also has spec sections")
+    seen_files: set[str] = set()
+    for f in files:
+        m = DELTA_FILE_HEAD.match(f.text)
+        if not m:
+            rep.error(doc.rel, f.line, f"Delta section must be '### develop/specs/<capability>.md' "
+                                       f"or '### develop/specs/<capability>.md (NEW SPEC)', got '{f.text}'")
+            continue
+        df = DeltaFile(m.group(1), bool(m.group(2)), f.line)
+        if df.spec_path in seen_files:
+            rep.error(doc.rel, f.line, f"duplicate Delta section for {df.spec_path}")
+        seen_files.add(df.spec_path)
+        change.delta.append(df)
+        for n, _ in content(doc.own_body(f))[:1]:
+            rep.error(doc.rel, n, "text directly under a Delta file section is not allowed; "
+                                  "use '#### ADDED' / '#### MODIFIED' / '#### REMOVED'")
+        for d in doc.descendants(f):
+            if d.level not in (4, 5):
+                rep.error(doc.rel, d.line, "unexpected heading level inside the Delta")
+        kinds = doc.children(f)
+        names = [k.text for k in kinds]
+        allowed = ["Purpose", "ADDED"] if df.new_spec else ["ADDED", "MODIFIED", "REMOVED"]
+        if any(n not in allowed for n in names) or names != sorted(set(names), key=allowed.index):
+            rep.error(doc.rel, f.line, "Delta file section may contain, in this order and at most once: "
+                                       + ", ".join(f"'#### {a}'" for a in allowed))
+        if not kinds:
+            rep.error(doc.rel, f.line, f"Delta section for {df.spec_path} is empty")
+        if df.new_spec:
+            for a in allowed:
+                if a not in names:
+                    rep.error(doc.rel, f.line, f"NEW SPEC section requires '#### {a}'")
+        for k in kinds:
+            if k.text == "Purpose":
+                if not content(doc.subtree_body(k)):
+                    rep.error(doc.rel, k.line, "NEW SPEC 'Purpose' must not be empty")
+                no_subheadings(doc, rep, k)
+                continue
+            if k.text not in ("ADDED", "MODIFIED", "REMOVED"):
+                continue
+            for n, _ in content(doc.own_body(k))[:1]:
+                rep.error(doc.rel, n, f"text directly under '#### {k.text}' is not allowed; "
+                                      "use '##### PREFIX-NNN: Title' headings")
+            reqs = doc.children(k)
+            if not reqs:
+                rep.error(doc.rel, k.line, f"'#### {k.text}' has no '##### PREFIX-NNN: Title' entries")
+            for r in reqs:
+                parse_delta_req(doc, rep, k.text, r, df)
+
+
+def parse_delta_req(doc: Doc, rep: Report, kind: str, r: Heading, df: DeltaFile) -> None:
+    m = REQ_HEAD.match(r.text)
+    if not m:
+        rep.error(doc.rel, r.line, f"Delta entry must be '##### PREFIX-NNN: Title', got '{r.text}'")
+        return
+    rid = m.group(1)
+    body = doc.subtree_body(r)
+    where = f"{kind} {rid}"
+    dr = DeltaReq(kind, rid, r.line)
+    if kind == "ADDED":
+        if not content(body):
+            rep.error(doc.rel, r.line, f"{where} has no text")
+        check_scenarios(doc, rep, body, where, r.line)
+    elif kind == "MODIFIED":
+        lines = strip_comments(body)
+        bi = next((k for k, (_, t) in enumerate(lines) if t.startswith(L_BEFORE)), None)
+        ai = next((k for k, (_, t) in enumerate(lines) if t.startswith(L_AFTER)), None)
+        if bi is None or ai is None or ai < bi:
+            rep.error(doc.rel, r.line, f"{where}: needs a '{L_BEFORE}' block followed by an '{L_AFTER}' block")
+        else:
+            before = [lines[bi][1][len(L_BEFORE):]] + [t for _, t in lines[bi + 1:ai]]
+            after_body = [(lines[ai][0], lines[ai][1][len(L_AFTER):])] + lines[ai + 1:]
+            dr.before = normalize("\n".join(before))
+            if not dr.before:
+                rep.error(doc.rel, lines[bi][0], f"{where}: '{L_BEFORE}' must contain the exact current text")
+            if not content(after_body):
+                rep.error(doc.rel, lines[ai][0], f"{where}: '{L_AFTER}' must contain the full new text")
+            else:
+                check_scenarios(doc, rep, after_body, where, r.line)
+    elif kind == "REMOVED":
+        reason = [t for _, t in content(body) if t.startswith(L_REASON)]
+        if not reason or not reason[0][len(L_REASON):].strip():
+            rep.error(doc.rel, r.line, f"{where}: needs a non-empty '{L_REASON} …' line")
+    df.reqs.append(dr)
+
+
+# --------------------------------------------------------------------------
+# Design decisions
+# --------------------------------------------------------------------------
+
+@dataclass
+class Decision:
+    doc: Doc
+    did: str           # file stem, e.g. PROJ-120.auth-strategy
+    status: str
+
+
+def check_decision(doc: Doc, rep: Report) -> Decision:
+    check_file_name(doc, rep, "decision")
+    check_keys(doc, rep, DECISION_REQUIRED, [], DECISION_LIST_KEYS)
+    status = meta_str(doc, "status")
+    dec = Decision(doc, doc.stem, status)
+
+    if "status" in doc.meta and status not in DECISION_STATUSES:
+        rep.error(doc.rel, mline(doc, "status"),
+                  f"status {status!r} invalid (allowed: {', '.join(sorted(DECISION_STATUSES))})")
+    check_date(doc, rep, "created", required=True)
+    if status == "exploring":
+        if meta_str(doc, "decided"):
+            rep.error(doc.rel, mline(doc, "decided"), "'decided' must be empty while status is 'exploring'")
+    elif status in DECISION_STATUSES:
+        check_date(doc, rep, "decided", required=True)
+    if status == "superseded" and not meta_str(doc, "superseded_by"):
+        rep.error(doc.rel, mline(doc, "superseded_by"), "status 'superseded' requires 'superseded_by: <decision-id>'")
+    if status != "superseded" and meta_str(doc, "superseded_by"):
+        rep.error(doc.rel, mline(doc, "superseded_by"), "'superseded_by' is set but status is not 'superseded'")
+
+    check_title_h1(doc, rep, check_title=True)
+    sections = check_sections(doc, rep, DECISION_SECTIONS)
+    decided = status in ("accepted", "superseded")
+
+    def filled(name: str) -> bool:
+        return name in sections and bool(content(doc.subtree_body(sections[name])))
+
+    if "Context" in sections and not filled("Context"):
+        rep.error(doc.rel, sections["Context"].line, "'Context' must not be empty")
+
+    if "Criteria" in sections:
+        crit = sections["Criteria"]
+        no_subheadings(doc, rep, crit)
+        prios = []
+        for n, t in content(doc.own_body(crit)):
+            t = t.replace("’", "'")
+            m = CRITERION.match(t)
+            if m:
+                prios.append(m.group(1))
+            elif not (is_continuation(t) and prios):
+                rep.error(doc.rel, n, "Criteria entries must read '- MUST: …', '- SHOULD: …', "
+                                      "'- COULD: …' or '- WON'T: …'")
+        if not {"MUST", "SHOULD"} & set(prios):
+            rep.error(doc.rel, crit.line, "Criteria need at least one '- MUST: …' or '- SHOULD: …'")
+
+    options: dict[str, Heading] = {}
+    if "Options" in sections:
+        opt = sections["Options"]
+        for n, _ in content(doc.own_body(opt))[:1]:
+            rep.error(doc.rel, n, "text directly under 'Options' is not allowed; use '### A: Title' headings")
+        for d in doc.descendants(opt):
+            if d.level != 3:
+                rep.error(doc.rel, d.line, "no headings allowed inside an option")
+        for h in doc.children(opt):
+            m = OPTION_HEAD.match(h.text)
+            if not m:
+                rep.error(doc.rel, h.line, f"option heading must be '### A: Title' (one capital letter), got '{h.text}'")
+                continue
+            if m.group(1) in options:
+                rep.error(doc.rel, h.line, f"duplicate option letter {m.group(1)}")
+            options[m.group(1)] = h
+            labels = [t.strip() for _, t in content(doc.subtree_body(h))]
+            for label in (L_PROS, L_CONS):
+                if label not in labels:
+                    rep.error(doc.rel, h.line, f"option {m.group(1)}: missing '{label}' (alone on its line, followed by a list)")
+
+    def rejected(letter: str) -> bool:
+        return any(t.startswith(L_REJECTED) for _, t in content(doc.subtree_body(options[letter])))
+
+    if "Decision log" in sections:
+        log = sections["Decision log"]
+        no_subheadings(doc, rep, log)
+        for n, t in content(doc.own_body(log)):
+            if not LOG_ENTRY.match(t) and not is_continuation(t):
+                rep.error(doc.rel, n, "Decision log entries must read '- YYYY-MM-DD: …'")
+
+    if "Decision" in sections and status in ("accepted", "superseded", "rejected"):
+        chosen = [CHOSEN.match(t).group(1) for _, t in content(doc.subtree_body(sections["Decision"]))
+                  if CHOSEN.match(t)]
+        if decided:
+            if len(chosen) != 1:
+                rep.error(doc.rel, sections["Decision"].line, "an accepted decision names exactly one "
+                                                              "'**Chosen:** <letter>' line in 'Decision'")
+            elif chosen[0] not in options:
+                rep.error(doc.rel, sections["Decision"].line, f"chosen option {chosen[0]} does not exist")
+            for letter, h in options.items():
+                if chosen and letter == chosen[0]:
+                    if rejected(letter):
+                        rep.error(doc.rel, h.line, f"option {letter} is chosen but also marked '{L_REJECTED}'")
+                elif not rejected(letter):
+                    rep.error(doc.rel, h.line, f"option {letter}: add a '{L_REJECTED} <why>' line (options are never deleted)")
+        else:  # rejected
+            if chosen:
+                rep.error(doc.rel, sections["Decision"].line, "a rejected decision has no '**Chosen:**' option")
+            if not filled("Decision"):
+                rep.error(doc.rel, sections["Decision"].line, "a rejected decision must say why in 'Decision'")
+            for letter, h in options.items():
+                if not rejected(letter):
+                    rep.error(doc.rel, h.line, f"option {letter}: add a '{L_REJECTED} <why>' line")
+
+    if decided:
+        if len(options) < 2:
+            rep.error(doc.rel, sections["Options"].line if "Options" in sections else 1,
+                      "an accepted decision must document at least two options")
+        for name in ("Evaluation", "Consequences", "Resulting changes"):
+            if name in sections and not filled(name):
+                rep.error(doc.rel, sections[name].line, f"'{name}' must not be empty once accepted")
+    if status != "exploring" and filled("Open questions"):
+        rep.warn(doc.rel, sections["Open questions"].line,
+                 f"status '{status}' but 'Open questions' is not empty; move answers to the Decision log")
+    return dec
+
+
+# --------------------------------------------------------------------------
+# Cross-reference checks
+# --------------------------------------------------------------------------
+
+def cross_check(root: Path, rep: Report, specs: dict[str, Spec], changes: list[Change],
+                decisions: dict[str, Decision]) -> None:
+    all_changes: dict[str, Change] = {}
+    for c in changes:
+        if c.cid in all_changes:
+            rep.error(c.doc.rel, 1, f"change id {c.cid} is also used by {all_changes[c.cid].doc.rel}")
+        else:
+            all_changes[c.cid] = c
+    archived = {cid: c for cid, c in all_changes.items() if c.location in ("archive", "legacy")}
+
+    # Spec prefixes must be unique across specs.
+    prefixes: dict[str, str] = {}
+    for path, spec in specs.items():
+        if spec.prefix:
+            if spec.prefix in prefixes:
+                rep.error(spec.doc.rel, 1, f"requirement prefix '{spec.prefix}' is already used by {prefixes[spec.prefix]}")
+            else:
+                prefixes[spec.prefix] = path
+
+    # Retired requirement IDs: removed by an archived (synced) change.
+    retired: dict[str, str] = {}
+    for c in archived.values():
+        if c.status == "archived":
+            for df in c.delta:
+                for r in df.reqs:
+                    if r.kind == "REMOVED":
+                        retired[r.rid] = c.cid
+    for spec in specs.values():
+        for rid, req in spec.reqs.items():
+            if rid in retired:
+                rep.error(spec.doc.rel, req.line, f"{rid} was removed by change {retired[rid]}; IDs are never reused")
+        for n, cid in spec.history:
+            if cid not in archived:
+                rep.error(spec.doc.rel, n, f"History references change {cid}, which is not in develop/archive/")
+
+    # Changes: decision, supersedes, superseded_by.
+    for c in all_changes.values():
+        doc = c.doc
+        sb = meta_str(doc, "superseded_by")
+        if sb:
+            if sb not in all_changes:
+                rep.error(doc.rel, mline(doc, "superseded_by"), f"superseded_by {sb}: no such change")
+            elif c.location != "legacy" or all_changes[sb].location != "legacy":
+                if c.cid not in meta_list(all_changes[sb].doc, "supersedes"):
+                    rep.error(doc.rel, mline(doc, "superseded_by"), f"change {sb} does not list {c.cid} in 'supersedes'")
+        if c.location == "legacy":
+            continue
+        did = meta_str(doc, "decision")
+        if did:
+            if did not in decisions:
+                rep.error(doc.rel, mline(doc, "decision"), f"decision {did} does not exist in develop/decisions/")
+            elif c.cid not in meta_list(decisions[did].doc, "yields"):
+                rep.error(doc.rel, mline(doc, "decision"), f"decision {did} does not list {c.cid} in its 'yields'")
+        for sid in meta_list(doc, "supersedes"):
+            if sid not in archived:
+                rep.error(doc.rel, mline(doc, "supersedes"), f"supersedes {sid}: no such change in develop/archive/")
+            elif c.location == "archive" and meta_str(archived[sid].doc, "superseded_by") != c.cid:
+                rep.error(archived[sid].doc.rel, mline(archived[sid].doc, "superseded_by"),
+                          f"change {c.cid} supersedes this one; set 'superseded_by: {c.cid}'")
+
+    # Active changes: Delta against the current living specs.
+    added_by: dict[str, str] = {}
+    for c in all_changes.values():
+        if c.location != "changes" or c.status == "abandoned":
+            continue
+        doc = c.doc
+        for df in c.delta:
+            spec = specs.get(df.spec_path)
+            exists = (root / df.spec_path).exists()
+            if df.new_spec and exists:
+                rep.error(doc.rel, df.line, f"{df.spec_path} already exists; remove '(NEW SPEC)'")
+            if not df.new_spec and not exists:
+                rep.error(doc.rel, df.line, f"{df.spec_path} does not exist; mark the section '(NEW SPEC)'")
+            own_prefix = spec.prefix if spec else None
+            for r in df.reqs:
+                prefix = r.rid.rsplit("-", 1)[0]
+                if own_prefix is None:
+                    own_prefix = prefix
+                    if df.new_spec and prefix in prefixes:
+                        rep.error(doc.rel, r.line, f"prefix '{prefix}' is already used by {prefixes[prefix]}")
+                if prefix != own_prefix:
+                    rep.error(doc.rel, r.line, f"{r.rid}: requirements of {df.spec_path} use prefix '{own_prefix}'")
+                if not re.search(rf"\b{re.escape(r.rid)}\b", c.criteria_text):
+                    rep.warn(doc.rel, r.line, f"{r.kind} {r.rid} is not referenced by any acceptance criterion")
+                current = spec.reqs.get(r.rid) if spec else None
+                if r.kind == "ADDED":
+                    if current:
+                        rep.error(doc.rel, r.line, f"ADDED {r.rid} already exists in {df.spec_path} (line {current.line})")
+                    if r.rid in retired:
+                        rep.error(doc.rel, r.line, f"ADDED {r.rid} was retired by change {retired[r.rid]}; use a new ID")
+                    if r.rid in added_by and added_by[r.rid] != c.cid:
+                        rep.error(doc.rel, r.line, f"ADDED {r.rid} is also added by active change {added_by[r.rid]}")
+                    added_by.setdefault(r.rid, c.cid)
+                elif not df.new_spec:
+                    if not current:
+                        rep.error(doc.rel, r.line, f"{r.kind} {r.rid} does not exist in {df.spec_path}")
+                    elif r.kind == "MODIFIED" and r.before and r.before != current.body:
+                        rep.warn(doc.rel, r.line, f"MODIFIED {r.rid}: '{L_BEFORE}' differs from the current text in "
+                                                  f"{df.spec_path}: copy it exactly, or another change modified it")
+
+    # Decisions: supersedes / superseded_by / yields symmetry.
+    for d in decisions.values():
+        doc = d.doc
+        for sid in meta_list(doc, "supersedes"):
+            other = decisions.get(sid)
+            if not other:
+                rep.error(doc.rel, mline(doc, "supersedes"), f"supersedes {sid}: no such decision")
+            elif d.status in ("accepted", "superseded") and (
+                    other.status != "superseded" or meta_str(other.doc, "superseded_by") != d.did):
+                rep.error(other.doc.rel, mline(other.doc, "status"),
+                          f"{d.did} supersedes this decision; set 'status: superseded' and 'superseded_by: {d.did}'")
+        sb = meta_str(doc, "superseded_by")
+        if sb:
+            if sb not in decisions:
+                rep.error(doc.rel, mline(doc, "superseded_by"), f"superseded_by {sb}: no such decision")
+            elif d.did not in meta_list(decisions[sb].doc, "supersedes"):
+                rep.error(doc.rel, mline(doc, "superseded_by"), f"{sb} does not list {d.did} in 'supersedes'")
+        for cid in meta_list(doc, "yields"):
+            c = all_changes.get(cid)
+            if not c or c.location == "legacy":
+                rep.error(doc.rel, mline(doc, "yields"), f"yields {cid}: no such change in changes/ or archive/")
+            elif meta_str(c.doc, "decision") != d.did:
+                rep.error(doc.rel, mline(doc, "yields"),
+                          f"yields {cid}, but that change has 'decision: {meta_str(c.doc, 'decision')}'")
+        if meta_list(doc, "yields") and d.status not in ("accepted", "superseded"):
+            rep.error(doc.rel, mline(doc, "yields"), "only accepted decisions can yield changes")
+
+
+# --------------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------------
+
+def list_md(rep: Report, root: Path, directory: Path, allow_dirs: set[str]) -> list[Path]:
+    if not directory.is_dir():
+        rep.error(str(directory.relative_to(root)), 1, "directory is missing")
+        return []
+    out = []
+    for p in sorted(directory.iterdir()):
+        if p.name in IGNORED_FILES:
+            continue
+        if p.is_dir():
+            if p.name not in allow_dirs:
+                rep.error(str(p.relative_to(root)), 1, "unexpected subdirectory")
+            continue
+        if p.suffix != ".md":
+            rep.error(str(p.relative_to(root)), 1, "unexpected file (only .md documents belong here)")
+            continue
+        out.append(p)
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--strict", action="store_true", help="treat warnings as errors")
+    here = Path(__file__).resolve().parents[2]
+    ap.add_argument("--root", type=Path, default=here if (here / "develop").is_dir() else Path.cwd(),
+                    help="repository root (default: two levels above this script if it has develop/, "
+                         "else the current directory)")
+    args = ap.parse_args()
+    root: Path = args.root.resolve()
+    global SCOPES
+    SCOPES = load_scopes(root)
+    dev = root / "develop"
+    rep = Report()
+
+    specs: dict[str, Spec] = {}
+    for p in list_md(rep, root, dev / "specs", set()):
+        specs[str(p.relative_to(root))] = check_spec(parse_doc(p, root, rep), rep)
+
+    changes: list[Change] = []
+    for p in list_md(rep, root, dev / "changes", set()):
+        changes.append(check_change(parse_doc(p, root, rep), rep, "changes"))
+    for p in list_md(rep, root, dev / "archive", {"legacy"}):
+        changes.append(check_change(parse_doc(p, root, rep), rep, "archive"))
+    if (dev / "archive" / "legacy").is_dir():
+        for p in list_md(rep, root, dev / "archive" / "legacy", set()):
+            changes.append(check_change(parse_doc(p, root, rep), rep, "legacy"))
+
+    decisions: dict[str, Decision] = {}
+    for p in list_md(rep, root, dev / "decisions", set()):
+        d = check_decision(parse_doc(p, root, rep), rep)
+        decisions[d.did] = d
+
+    cross_check(root, rep, specs, changes, decisions)
+
+    rep.print()
+    errors, warnings = rep.count("error"), rep.count("warning")
+    print(f"check: {len(specs)} specs, {len(changes)} change specs, {len(decisions)} decisions: "
+          f"{errors} error(s), {warnings} warning(s)")
+    return 1 if errors or (args.strict and warnings) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

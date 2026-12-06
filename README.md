@@ -370,6 +370,15 @@ Run these inside the server container with `docker compose -f docker-compose.ser
 
 ---
 
+## Development
+
+Changes follow a spec-driven workflow: living specs, change specs and design
+decisions live in `develop/` (see [`develop/WORKFLOW.md`](develop/WORKFLOW.md);
+roadmap in [`develop/ROADMAP.md`](develop/ROADMAP.md)). Agent instructions are
+in `AGENTS.md`.
+
+---
+
 ## License
 
 Licensed under the [GNU AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html).

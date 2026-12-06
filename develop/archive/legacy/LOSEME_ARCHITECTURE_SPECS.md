@@ -1,3 +1,11 @@
+---
+title: LoSeMe architecture remediation plan
+status: partially-superseded
+ticket: NO-TICKET
+created: 2026-10-04
+archived: 2026-12-06
+---
+
 # LoSeMe Architecture Remediation — Implementation Specs
 
 Status: DRAFT — iterate before handing to agent

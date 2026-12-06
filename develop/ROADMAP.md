@@ -1,0 +1,146 @@
+# Roadmap: LoSeMe
+
+Where the work stands and what comes next: milestones reached, work in
+progress, the next steps and the open work for later (the backlog). This is
+**not** a spec: current behavior is in `develop/specs/`, the product context
+in `develop/VISION.md`. Updated by `sync` and `implement`
+(`develop/WORKFLOW.md`), and by hand when priorities change.
+
+Items marked *legacy* come from documents written before this workflow, kept
+in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
+`LOSEME_ARCHITECTURE_SPECS.md` there.
+
+## Milestones reached
+
+- Split server / client / core containers, API-key auth, resumable indexing runs
+- Thunderbird, filesystem and Paperless-ngx sources
+- Weighted hybrid search (BGE-M3), search history, server-side LLM answers
+- Next.js client (`client/npm/web-next`)
+- ML labels MVP: definitions, options, assignments, labels UI, CSV export script
+- Regression tests for the known queue/runs bugs (legacy T0.1)
+- Path translation consolidated in `loseme_core` (legacy T3.1); Thunderbird
+  preview import fixed (legacy T1.2); chunker loads the embedding model only
+  when needed (legacy T4.1)
+- Spec-driven workflow set up; legacy plans archived (2026-12-06)
+
+## Now
+
+Nothing in progress.
+
+## Next
+
+### Living specs for the existing capabilities
+Derive one living spec per capability from the current code, each as a
+`scope: none` change with a `NEW SPEC` Delta (`refine` → `sync`). Proposed
+list in the hand-over of the workflow setup: ingestion runs, sources, search,
+previews, LLM answers, ML labels, API auth.
+Source: workflow setup, 2026-12-06
+
+### Three-tier split: server without GPU, occasional GPU worker
+Today one server container embeds everything and expects a GPU. The vision
+splits this: an always-on amd64 server (Ryzen, no GPU) stores the databases,
+embeds only queries and holds new documents; a GPU machine that is switched
+on occasionally embeds the backlog in bulk. Needs a `design` session first:
+how the GPU worker finds and claims pending work, how query and bulk
+embeddings stay compatible (same model), and what clients see for documents
+not yet embedded.
+Source: Ben, 2026-12-06 (`develop/VISION.md`)
+
+### Correctness bugs in queue, runs and rescan
+Queue claim race (two workers get the same row, T1.3), `clear_queue` calls
+the wrong function (T1.4), rescans share the literal run id `reindexing_run`
+(T1.5), blocking `httpx.get` inside the async rescan route (T1.6). The
+regression tests in `tests/test_queue.py` currently fail on purpose.
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 1)
+
+### Missing imports in core filesystem model
+`FilesystemIndexingScope.hash()` uses `json` and `hashlib` without importing
+them (T1.1).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 1)
+
+### Auth hardening
+Timing-safe API-key comparison (T2.1); `/llm/generate*`, `/llm/config` and
+`/llm/debug` are exempt from auth (T2.2); CORS allows `*` and the legacy web
+UI reads the API key from `localStorage` (T2.3).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 2)
+
+### Decide the fate of the legacy web UI and of server-side previews
+Needs a `design` session: keep, archive or delete `client/web/` (it is still
+built as the `ingest-sidecar` image); whether server-side previews for
+filesystem/Thunderbird files are dead code (they were fixed on 2026-12-05
+rather than deleted). Blocks T2.3 (client part), T3.4, T3.5, T5.2.
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (T3.0)
+
+## Later
+
+### Encrypt Paperless API tokens at rest
+`api_token` in `paperless_connections` is stored in plaintext (T2.4); needs a
+key-rotation decision.
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 2)
+
+### Guard destructive vector-store clears
+Require a confirm body and audit log for routes that clear the vector store
+(T2.5). No route calls `clear()` today; revisit when one does.
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 2)
+
+### Remove duplicated scope models in the client
+`ThunderbirdIndexingScope` and `FilesystemIndexingScope` exist in both
+`client/sources/` and `core/loseme_core/` (T3.2, T3.3).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 3)
+
+### Link document parts to their source by id
+Stats per source join on `scope_json`, which breaks when key order differs;
+add a `source_id` column with backfill (T4.2, risky).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 4)
+
+### Replace the busy-poll indexing loop
+`run_indexing_process` polls with `time.sleep(0.01)`; Celery vs. a lighter
+mechanism needs a decision (T4.3).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 4)
+
+### Add metadata DB indexes
+Indexes on `document_parts(source_type)`, `(chunker_name, chunker_version)`,
+`(scope_json)` (T4.4).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 4)
+
+### Sanitize email HTML in previews
+Strip scripts, event handlers and `javascript:` URLs from `body_html` before
+it reaches `srcdoc` (T5.1).
+Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 5)
+
+### ML labels phase 2
+`GET /ml-labels/export` (JSONL for training; decide where document text
+comes from), bulk-assign labels from the Sources list.
+Source: legacy `ml-labels-implementation-plan.md` (§9)
+
+### Next.js client bugs (unverified)
+Reported July 2026, status unknown: scan only works with forced re-index;
+chunk slider indicator misplaced; detail-view previews unsupported; search
+errors; LLM generation fails; Paperless source dialog does not show or load
+the current tags/document types.
+Source: legacy `bugs.md`, `bugs_detailed.md`
+
+### Failing tests on feature/search-history
+`tests/test_search_sessions.py` imports a missing `tests.helpers`; 8 search
+endpoint tests and 2 preview tests fail (besides the intended queue
+regression tests).
+Source: Ben, 2026-12-06
+
+### Repository clean-up
+Untrack `core/loseme_core.egg-info/`; remove stray files (`tools.json`,
+`tools.jsonclear`, `server/Dockerfile.bak`, `client_tree.txt`,
+`labels_export.csv`, `test_paperless_quick.py`,
+`client/npm/mnt/user-data/outputs/`); the unused `LOSEME_CROSS_ENCODER_MODEL`
+setting; the README lists too few auth-exempt paths.
+Source: Ben, 2026-12-06
+
+### Retire Raspberry Pi server builds
+The server moved from a Raspberry Pi to an amd64 Ryzen; `server/Dockerfile.pi`
+(and `client/Dockerfile.pi`, if no client runs on a Pi any more) may be
+obsolete. The Drone pipeline itself still runs on an arm64 runner.
+Source: Ben, 2026-12-06
+
+### Reconcile master with feature/search-history
+`master` has the path module as `loseme_core/path_translation.py`, the branch
+as `loseme_core/docker_path_translation.py`; keep the branch's on merge.
+Source: Ben, 2026-12-06

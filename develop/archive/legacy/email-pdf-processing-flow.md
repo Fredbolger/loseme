@@ -1,3 +1,11 @@
+---
+title: Email with PDF attachment processing flow
+status: superseded
+ticket: NO-TICKET
+created: 2026-07-04
+archived: 2026-12-06
+---
+
 # Email with PDF Attachment Processing Flow
 
 This document explains how an email with a PDF attachment is processed through the LoseMe system, covering extraction, indexing, search, and LLM enrichment.

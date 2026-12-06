@@ -1,3 +1,11 @@
+---
+title: Bug analysis of the Next.js client
+status: superseded
+ticket: NO-TICKET
+created: 2026-07-05
+archived: 2026-12-06
+---
+
 # Detailed Bug Analysis (NPM Client Version)
 
 ## 1. Cannot scan without forcing re-index

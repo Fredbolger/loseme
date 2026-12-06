@@ -1,3 +1,11 @@
+---
+title: ML labels / tagging system plan
+status: implemented
+ticket: NO-TICKET
+created: 2026-12-05
+archived: 2026-12-06
+---
+
 # ML Labels / Tagging System — Implementation Plan
 
 ## 0. Design decision (read this first)
