@@ -73,6 +73,18 @@ Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (T3.0)
 
 ## Later
 
+### Query embedding is too slow on CPU
+BGE-M3 query encoding takes about 2 s at p50 on the GPU machine's CPU (71 ms
+with the GPU), already twice the 1-second limit of
+NO-TICKET.vector-storage-size before any reranker. Look at CPU inference
+(threads, ONNX or int8 query encoder) and re-measure on the Ryzen; may need
+a revisit of that decision.
+Source: NO-TICKET.search-eval-set (Follow-ups)
+
+### Split eval latency into embedding and search time
+The eval report only has total latency per query.
+Source: NO-TICKET.search-eval-set (Follow-ups)
+
 ### Encrypt Paperless API tokens at rest
 `api_token` in `paperless_connections` is stored in plaintext (T2.4); needs a
 key-rotation decision.
