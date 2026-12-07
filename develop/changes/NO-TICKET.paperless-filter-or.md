@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Paperless filters combine with OR
-status: in-progress
+status: implemented
 scope: all
 affects: [develop/specs/paperless.md, develop/specs/indexing-runs.md]
 supersedes: []
@@ -132,11 +132,11 @@ Alternatives considered:
 - Branch created from `NO-TICKET-search-eval-set`, not `master`: `master` does not contain `develop/` yet.
 - Manual check confirmed by the user on 2026-12-07 after deploying `baac813`.
 
-### M2: Runs list refreshes after a scan (Status: PARTIALLY_DONE)
+### M2: Runs list refreshes after a scan (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] RUNS-001: a unit test shows that a successful scan invalidates the runs list query, with and without forced re-processing; the test fails on the current code
-- [ ] After a non-forced scan of a Paperless source, the new run appears on the Runs page without a reload (manual)
+- [x] After a non-forced scan of a Paperless source, the new run appears on the Runs page without a reload (manual)
 
 **Implementation Details:**
 - The scan mutation's success handling moved into `lib/scan-queued.ts` (`onScanQueued`): same toast texts, invalidates `['documents']` as before and now also the runs list. The runs list key is a shared constant used by `hooks/useRuns.ts` too, so the two cannot drift apart.
@@ -144,7 +144,7 @@ Alternatives considered:
 - Tests: new `lib/scan-queued.test.ts` (3 tests), run in `node:20-alpine` (`npm ci` fails inside the sandbox). With the runs list invalidation removed, both RUNS-001 tests fail.
 - `npm test`: the 3 new tests pass; `lib/source-tree.test.ts` and `lib/merge-search-results.test.ts` fail to load because of wrong import paths, as on the parent branch (see Follow-ups).
 - `npm run lint` cannot run: there is no ESLint config, and `next lint` stops at an interactive setup prompt. Instead `tsc --noEmit`: 7 errors, all in those two test files, identical to the parent branch.
-- Only the manual check is open.
+- Manual check confirmed by the user on 2026-12-07.
 
 ## Follow-ups
 - Stale cleanup is keyed on the run's exact scope: after a source's scope is
