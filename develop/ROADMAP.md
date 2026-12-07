@@ -86,6 +86,17 @@ The Next.js dashboard has no error state: a 401 (wrong API key) or an
 unreachable `LOSEME_API_URL` looks exactly like an empty source list.
 Source: Ben, 2026-12-06
 
+### Paperless documents outside an edited scope are never removed
+Stale cleanup matches runs by their exact scope, so after a Paperless source's
+filters are edited, documents that no longer match stay in the index.
+Source: NO-TICKET.paperless-filter-or (Follow-ups)
+
+### Web client tests and lint are broken
+`lib/source-tree.test.ts` and `lib/merge-search-results.test.ts` use wrong
+`../` import paths and fail to load; there is no ESLint config, so
+`npm run lint` stops at an interactive prompt.
+Source: NO-TICKET.paperless-filter-or (Follow-ups)
+
 ### Split eval latency into embedding and search time
 The eval report only has total latency per query.
 Source: NO-TICKET.search-eval-set (Follow-ups)

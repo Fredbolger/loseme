@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, getClientBase, getRuntimeConfig } from '@/lib/api-client';
+import { onScanQueued } from '@/lib/scan-queued';
 import type { DocumentStats, MonitoredSource, StatsPerSource } from '@/lib/types';
 
 
@@ -73,8 +74,7 @@ export function useScanSource() {
     },
     onSuccess: (_data, vars) => {
       console.log('[DEBUG] Scan mutation successful', vars);
-      toast.success(vars.forceReprocess ? 'Queued (forced re-index)' : 'Scan queued');
-      qc.invalidateQueries({ queryKey: ['documents'] });
+      onScanQueued(qc, vars, (message) => toast.success(message));
     },
     onError: (err: Error) => {
       console.log('[DEBUG] Scan mutation error:', err.message);

@@ -4,10 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '@/lib/api-client';
 import type { IndexingRunSummary } from '@/lib/types';
+import { RUNS_LIST_QUERY_KEY } from '@/lib/scan-queued';
 
 export function useRuns() {
   return useQuery({
-    queryKey: ['runs', 'list'],
+    queryKey: RUNS_LIST_QUERY_KEY,
     queryFn: () => api.get<{ runs: IndexingRunSummary[] }>('/runs/list'),
     refetchInterval: 60_000,
   });
@@ -22,7 +23,7 @@ function useRunMutation(
     mutationFn: fn,
     onSuccess: (_d, runId) => {
       toast.success(successMsg(runId));
-      qc.invalidateQueries({ queryKey: ['runs', 'list'] });
+      qc.invalidateQueries({ queryKey: RUNS_LIST_QUERY_KEY });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -55,7 +56,7 @@ export function useStopAllRuns() {
     mutationFn: () => api.post('/runs/stop_all'),
     onSuccess: () => {
       toast.success('Stop requested for all active runs');
-      qc.invalidateQueries({ queryKey: ['runs', 'list'] });
+      qc.invalidateQueries({ queryKey: RUNS_LIST_QUERY_KEY });
     },
     onError: (err: Error) => toast.error(err.message),
   });
