@@ -355,6 +355,7 @@ poetry run pytest
 | `test_preview.py` | Preview registry and generators |
 | `test_docker_path_translation.py` | Host ↔ container path translation |
 | `test_cache.py` | `TTLCache` set/get, expiry, invalidation |
+| `test_paperless_filters.py` | Paperless document selection: whitelist, OR across tags, correspondents and document types |
 
 See [`tests/README.md`](tests/README.md) for running subsets and on CI.
 

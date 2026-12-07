@@ -1,11 +1,12 @@
 ---
 ticket: NO-TICKET
 title: Paperless filters combine with OR
-status: implemented
+status: archived
 scope: all
 affects: [develop/specs/paperless.md, develop/specs/indexing-runs.md]
 supersedes: []
 created: 2026-12-07
+archived: 2026-12-07
 ---
 
 # Paperless filters combine with OR
