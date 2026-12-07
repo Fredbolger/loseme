@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Paperless filters combine with OR
-status: approved
+status: in-progress
 scope: all
 affects: [develop/specs/paperless.md, develop/specs/indexing-runs.md]
 supersedes: []
@@ -117,13 +117,20 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: OR across selection kinds (Status: PENDING)
+### M1: OR across selection kinds (Status: PARTIALLY_DONE)
 
 **Acceptance Criteria:**
-- [ ] PAPERLESS-002: a unit test with a stubbed Paperless API client shows that a scope with a tag and a document type discovers documents matching either, each exactly once; the test fails on the current code
-- [ ] PAPERLESS-002: the stubbed client receives no request that combines two filter kinds
-- [ ] PAPERLESS-001: a unit test shows that an empty scope discovers no documents and makes no document request
+- [x] PAPERLESS-002: a unit test with a stubbed Paperless API client shows that a scope with a tag and a document type discovers documents matching either, each exactly once; the test fails on the current code
+- [x] PAPERLESS-002: the stubbed client receives no request that combines two filter kinds
+- [x] PAPERLESS-001: a unit test shows that an empty scope discovers no documents and makes no document request
 - [ ] Scanning a real Paperless source with tag "travel" and type "invoice" discovers travel documents that are not invoices (manual)
+
+**Implementation Details:**
+- The Paperless ingestion source queries Paperless once per selection kind with a non-empty selection and merges the results by document id, keeping the first occurrence. The API client is unchanged.
+- Tests: new `tests/test_paperless_filters.py` (5 tests, added to the unit list in `run_tests.sh`). Its fake client ANDs filter kinds within one request, like Paperless. On the old code the three OR tests fail; the PAPERLESS-001 test and the single-kind test pass before and after.
+- Test totals, run inside the `loseme-server` image with pytest added: unit 250 passed; `tests/test_search_eval.py` 35 passed, 1 skipped (run on its own: collected together with the other unit files it fails on a `scripts` package name clash in that image, also on the parent branch). Integration: the same 8 failures as on the parent branch `NO-TICKET-search-eval-set` (7 in `TestSearchEndpoints`, 1 in `TestPreviewResultModel`), none related to Paperless.
+- Branch created from `NO-TICKET-search-eval-set`, not `master`: `master` does not contain `develop/` yet.
+- Only the manual check on a real Paperless instance is open.
 
 ### M2: Runs list refreshes after a scan (Status: PENDING)
 

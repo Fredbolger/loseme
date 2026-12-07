@@ -85,29 +85,39 @@ class PaperlessIngestionSource(IngestionSource):
                 logger.info("No Paperless filters selected - indexing nothing (whitelist-only mode)")
                 return []
             
-            documents = self.api_client.list_all_documents(
-                tag_ids=self.scope.tag_ids if self.scope.tag_ids else None,
-                correspondent_ids=self.scope.correspondent_ids if self.scope.correspondent_ids else None,
-                document_type_ids=self.scope.document_type_ids if self.scope.document_type_ids else None
-            )
-            
+            # Selections combine with OR (PAPERLESS-002). Paperless ANDs filter
+            # parameters sent in one request, so query each kind separately.
+            documents = []
+            for filter_kind in ("tag_ids", "correspondent_ids", "document_type_ids"):
+                selected = getattr(self.scope, filter_kind)
+                if selected:
+                    documents.extend(self.api_client.list_all_documents(**{filter_kind: selected}))
+
             logger.info(f"Found {len(documents)} documents matching Paperless filters")
             logger.debug(f"First few documents: {documents[:3] if documents else 'No documents'}")
             logger.debug(f"Types of documents: {[type(d) for d in documents[:5]] if documents else 'No documents'}")
             
-            # Validate that all items are dictionaries with expected fields
+            # Validate that all items are dictionaries with expected fields,
+            # and drop documents already matched by another selection
             validated_docs = []
+            seen_ids = set()
+            invalid_count = 0
             for i, doc in enumerate(documents):
                 if not isinstance(doc, dict):
                     logger.error(f"Document at index {i} is not a dict, it's a {type(doc)}: {doc}")
+                    invalid_count += 1
                     continue
                 if "id" not in doc:
                     logger.error(f"Document at index {i} is missing 'id' field: {doc}")
+                    invalid_count += 1
                     continue
+                if doc["id"] in seen_ids:
+                    continue
+                seen_ids.add(doc["id"])
                 validated_docs.append(doc)
-            
-            if len(validated_docs) < len(documents):
-                logger.warning(f"Filtered out {len(documents) - len(validated_docs)} invalid documents")
+
+            if invalid_count:
+                logger.warning(f"Filtered out {invalid_count} invalid documents")
             
             return validated_docs
             
