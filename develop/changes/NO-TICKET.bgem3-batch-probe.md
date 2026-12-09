@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: BGE-M3 encodes single texts without the batch-size probe
-status: in-progress
+status: implemented
 scope: python
 affects: []
 supersedes: []
@@ -81,7 +81,7 @@ unit test therefore installs a fake `FlagEmbedding` module that records the
 
 ## Milestones
 
-### M1: Encode with batch size one (Status: IMPLEMENTED)
+### M1: Encode with batch size one (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `embed_query` and `embed_document` of the BGE-M3 provider call `encode` with `batch_size=1`; covered by tests in `tests/test_embeddings.py` with a fake `FlagEmbedding` module, which fail without the change
@@ -93,7 +93,7 @@ unit test therefore installs a fake `FlagEmbedding` module that records the
 - `tests/test_embeddings.py`: `TestBGEM3EmbeddingProvider`, 4 tests (both methods, parametrized). The fixture puts a fake `FlagEmbedding` module into `sys.modules`, imports the provider module fresh, and removes it again afterwards so no other test sees the fake. torch is still imported for real (it is in the image). Verified non-vacuous: without the fix both batch-size tests fail (`batch_size` missing from the call).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 290 passed. Full suite 374 passed, 19 failed, 1 collection error (`tests/test_search_sessions.py`); without this change 370 passed with the same 19 failures and error, so the 4 new tests are the only difference.
 
-### M2: Measure on the GPU machine (Status: IMPLEMENTED)
+### M2: Measure on the GPU machine (Status: ✅ DONE)
 The user runs the eval script on the GPU machine with this change.
 
 **Acceptance Criteria:**
