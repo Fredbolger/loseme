@@ -1,12 +1,13 @@
 ---
 ticket: NO-TICKET
 title: Search evaluation set
-status: implemented
+status: archived
 scope: python
 decision: NO-TICKET.vector-storage-size
 affects: []
 supersedes: []
 created: 2026-12-06
+archived: 2026-12-09
 ---
 
 # Search evaluation set

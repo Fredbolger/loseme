@@ -22,6 +22,8 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
   preview import fixed (legacy T1.2); chunker loads the embedding model only
   when needed (legacy T4.1)
 - Spec-driven workflow set up; legacy plans archived (2026-12-06)
+- Search evaluation set and script (`scripts.eval_search`) with a CPU/GPU
+  baseline on the BGE-M3 hybrid collection (2026-12-09)
 
 ## Now
 
