@@ -93,13 +93,24 @@ unit test therefore installs a fake `FlagEmbedding` module that records the
 - `tests/test_embeddings.py`: `TestBGEM3EmbeddingProvider`, 4 tests (both methods, parametrized). The fixture puts a fake `FlagEmbedding` module into `sys.modules`, imports the provider module fresh, and removes it again afterwards so no other test sees the fake. torch is still imported for real (it is in the image). Verified non-vacuous: without the fix both batch-size tests fail (`batch_size` missing from the call).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 290 passed. Full suite 374 passed, 19 failed, 1 collection error (`tests/test_search_sessions.py`); without this change 370 passed with the same 19 failures and error, so the 4 new tests are the only difference.
 
-### M2: Measure on the GPU machine (Status: PENDING)
+### M2: Measure on the GPU machine (Status: PARTIALLY_DONE)
 The user runs the eval script on the GPU machine with this change.
 
 **Acceptance Criteria:**
-- [ ] An eval run with `--cpu-only` and `--compare` against the CPU baseline of NO-TICKET.search-eval-set (`20261209-145821-cpu.json`) shows unchanged hit@1/5/10 and MRR@10, and the latency p50 is recorded in the Implementation Details (manual)
-- [ ] An eval run with the GPU shows unchanged quality against `20261209-145845-cuda.json`; its latency is recorded (manual)
+- [x] An eval run with `--cpu-only` and `--compare` against the CPU baseline of NO-TICKET.search-eval-set (`20261209-145821-cpu.json`) shows unchanged hit@1/5/10 and MRR@10, and the latency p50 is recorded in the Implementation Details (manual)
+- [x] An eval run with the GPU shows unchanged quality against `20261209-145845-cuda.json`; its latency is recorded (manual)
 - [ ] The time to embed a fixed text sample before and after the change, on the GPU, is recorded to judge the effect on indexing (manual)
+
+**Implementation Details:**
+- Eval runs (user, 2026-12-09, GPU machine, commit `3e4380d`, same 15-query set and 85 283 points as the baseline). Quality is unchanged on both devices: hit@1 0.333, hit@5 0.733, hit@10 0.733, MRR@10 0.486; `--compare` lists no gained or lost hits.
+
+  | Device | p50 before | p50 after | p95 before | p95 after |
+  |---|---|---|---|---|
+  | `--cpu-only` | 2098 ms | 82 ms | 4121 ms | 98 ms |
+  | GPU | 70 ms | 22 ms | 127 ms | 26 ms |
+
+  Reports: `eval/reports/20261209-151806-cpu.json` and `20261209-151817-cuda.json` (git-ignored). CPU latency drops about 25-fold and is now well within the 1-second MUST of NO-TICKET.vector-storage-size, with room for a reranker. Measured on the GPU machine's CPU, not on the Ryzen.
+- The 14:58 baseline runs had read the personal set from `eval/search_eval.example.json` (overwritten locally, never committed). The user moved it to `eval/search_eval.local.json` and restored the example; same queries, so the comparison is exact.
 
 ## Follow-ups
 
