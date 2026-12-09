@@ -24,6 +24,9 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 - Spec-driven workflow set up; legacy plans archived (2026-12-06)
 - Search evaluation set and script (`scripts.eval_search`) with a CPU/GPU
   baseline on the BGE-M3 hybrid collection (2026-12-09)
+- BGE-M3 encodes single texts without the 256-copy batch probe: search
+  82 ms p50 on CPU (was 2.1 s), about 94× faster chunk embedding on the GPU
+  (2026-12-09)
 
 ## Now
 
@@ -74,14 +77,6 @@ rather than deleted). Blocks T2.3 (client part), T3.4, T3.5, T5.2.
 Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (T3.0)
 
 ## Later
-
-### Query embedding is too slow on CPU
-BGE-M3 query encoding takes about 2 s at p50 on the GPU machine's CPU (71 ms
-with the GPU), already twice the 1-second limit of
-NO-TICKET.vector-storage-size before any reranker. Look at CPU inference
-(threads, ONNX or int8 query encoder) and re-measure on the Ryzen; may need
-a revisit of that decision.
-Source: NO-TICKET.search-eval-set (Follow-ups)
 
 ### Client shows API errors as "No monitored sources yet"
 The Next.js dashboard has no error state: a 401 (wrong API key) or an

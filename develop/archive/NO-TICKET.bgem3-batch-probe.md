@@ -1,11 +1,12 @@
 ---
 ticket: NO-TICKET
 title: BGE-M3 encodes single texts without the batch-size probe
-status: implemented
+status: archived
 scope: python
 affects: []
 supersedes: []
 created: 2026-12-09
+archived: 2026-12-09
 ---
 
 # BGE-M3 encodes single texts without the batch-size probe
