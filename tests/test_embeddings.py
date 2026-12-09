@@ -4,6 +4,11 @@ test_embeddings.py — EmbeddingProvider contracts tested via DummyEmbeddingProv
 All tests run on CPU with no network.  The contracts verified here apply to
 every provider (SentenceTransformer, Nomic, BGE-M3) by the Liskov principle.
 """
+import importlib
+import sys
+import types
+
+import numpy as np
 import pytest
 
 from pipeline.embeddings.dummy import DummyEmbeddingProvider
@@ -186,3 +191,56 @@ class TestEmbeddingRoundTrip:
 
         results = store.search(provider.embed_query("x"), top_k=10)
         assert all(r[0].id != cid for r in results)
+
+
+# ===========================================================================
+# BGEM3EmbeddingProvider (NO-TICKET.bgem3-batch-probe)
+# ===========================================================================
+
+class _FakeBGEM3FlagModel:
+    """Stands in for FlagEmbedding's model: records encode() calls."""
+
+    def __init__(self, model_name, use_fp16=True):
+        self.calls = []
+
+    def encode(self, sentences, **kwargs):
+        self.calls.append(kwargs)
+        n = len(sentences)
+        return {
+            "dense_vecs": np.ones((n, 1024), dtype=np.float32),
+            "lexical_weights": [{"42": 0.5} for _ in range(n)],
+            "colbert_vecs": [np.ones((3, 1024), dtype=np.float32) for _ in range(n)],
+        }
+
+
+@pytest.fixture
+def bgem3_provider(monkeypatch):
+    """A BGE-M3 provider backed by the fake model; no model download."""
+    fake_module = types.ModuleType("FlagEmbedding")
+    fake_module.BGEM3FlagModel = _FakeBGEM3FlagModel
+    monkeypatch.setitem(sys.modules, "FlagEmbedding", fake_module)
+    monkeypatch.delitem(sys.modules, "pipeline.embeddings.bgem3", raising=False)
+    bgem3 = importlib.import_module("pipeline.embeddings.bgem3")
+    yield bgem3.BGEM3EmbeddingProvider()
+    # Do not leave the fake-backed module behind for other tests.
+    sys.modules.pop("pipeline.embeddings.bgem3", None)
+
+
+class TestBGEM3EmbeddingProvider:
+    """FlagEmbedding probes the batch size by running the model on
+    batch_size copies of the input (256 by default). Encoding one text per
+    call must pass batch_size=1, or each text is encoded 257 times."""
+
+    @pytest.mark.parametrize("method", ["embed_query", "embed_document"])
+    def test_encodes_with_batch_size_one(self, bgem3_provider, method):
+        getattr(bgem3_provider, method)("Steuerbescheid 2023")
+        assert bgem3_provider.model.calls[-1].get("batch_size") == 1
+
+    @pytest.mark.parametrize("method", ["embed_query", "embed_document"])
+    def test_output_shape_and_types(self, bgem3_provider, method):
+        result = getattr(bgem3_provider, method)("Steuerbescheid 2023")
+        assert isinstance(result, EmbeddingOutput)
+        assert len(result.dense) == 1024
+        assert result.sparse == {42: 0.5}
+        assert len(result.colbert_vec) == 3
+        assert all(len(v) == 1024 for v in result.colbert_vec)

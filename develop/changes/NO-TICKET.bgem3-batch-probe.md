@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: BGE-M3 encodes single texts without the batch-size probe
-status: approved
+status: in-progress
 scope: python
 affects: []
 supersedes: []
@@ -81,11 +81,17 @@ unit test therefore installs a fake `FlagEmbedding` module that records the
 
 ## Milestones
 
-### M1: Encode with batch size one (Status: PENDING)
+### M1: Encode with batch size one (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `embed_query` and `embed_document` of the BGE-M3 provider call `encode` with `batch_size=1`; covered by tests in `tests/test_embeddings.py` with a fake `FlagEmbedding` module, which fail without the change
-- [ ] The provider's output keeps its shape and types (dense vector, sparse weights, ColBERT vectors as numpy arrays); covered by the same tests
+- [x] `embed_query` and `embed_document` of the BGE-M3 provider call `encode` with `batch_size=1`; covered by tests in `tests/test_embeddings.py` with a fake `FlagEmbedding` module, which fail without the change
+- [x] The provider's output keeps its shape and types (dense vector, sparse weights, ColBERT vectors as numpy arrays); covered by the same tests
+
+**Implementation Details:**
+- `server/pipeline/embeddings/bgem3.py`: both `encode` calls pass `batch_size=1`, with a comment on the probe.
+- The criterion's "as numpy arrays" is imprecise: `EmbeddingOutput` is a pydantic model that stores lists, with integer sparse keys. The tests check what the provider really returns: a dense vector of 1024, the sparse weights with integer keys, and ColBERT vectors of 1024 per token.
+- `tests/test_embeddings.py`: `TestBGEM3EmbeddingProvider`, 4 tests (both methods, parametrized). The fixture puts a fake `FlagEmbedding` module into `sys.modules`, imports the provider module fresh, and removes it again afterwards so no other test sees the fake. torch is still imported for real (it is in the image). Verified non-vacuous: without the fix both batch-size tests fail (`batch_size` missing from the call).
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 290 passed. Full suite 374 passed, 19 failed, 1 collection error (`tests/test_search_sessions.py`); without this change 370 passed with the same 19 failures and error, so the 4 new tests are the only difference.
 
 ### M2: Measure on the GPU machine (Status: PENDING)
 The user runs the eval script on the GPU machine with this change.
