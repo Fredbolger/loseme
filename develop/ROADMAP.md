@@ -109,6 +109,11 @@ The provider computes a device from the setting but never passes it to the
 model; FlagEmbedding uses CUDA whenever available. Use it or remove it.
 Source: NO-TICKET.bgem3-batch-probe (Follow-ups)
 
+### Server drops INFO logs written during startup imports
+`main.py` calls `logging.basicConfig` only after importing the routes, so
+messages such as the embedding model choice never reach the log.
+Source: NO-TICKET.shared-embedding-model (Follow-ups)
+
 ### Grow the search eval set to 20–30 queries
 The baseline uses 15 queries, so one query moves hit@10 by almost 7 points.
 English queries are the weak spot (hit@10 0.43).

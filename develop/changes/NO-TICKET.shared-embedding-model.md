@@ -98,14 +98,29 @@ Alternatives considered:
 - `tests/test_embeddings.py`: `TestSharedEmbeddingProvider`, 3 tests, using a fake BGE-M3 model that counts its constructions. The search test calls the `POST /search` handler directly twice (no HTTP client) with an in-memory store and a temporary metadata DB. The fixture rebinds the real builder in `storage.vector_db.runtime`, because other test files import it while the builder is patched and leave the mock bound there. Verified non-vacuous: all 3 fail without the change (2 instead of 1 provider, 2 extra loads for two searches, 1 load from the chunker annotation).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 293 passed. Full suite 377 passed, 19 failed, 1 collection error, identical to before except the 3 new tests. The new tests pass whether `tests/test_search_eval.py` and `tests/test_api_integration.py` run before or after them.
 
-### M2: Measure on the GPU machine (Status: PENDING)
+### M2: Measure on the GPU machine (Status: IMPLEMENTED)
 The user restarts the server with this change and runs a few searches.
 
 **Acceptance Criteria:**
-- [ ] After startup and three searches, the server log shows the BGE-M3 model being loaded once (`Using BGEM3 embedding model` appears once) (manual)
-- [ ] The response time of a repeated `POST /search` on the GPU machine is recorded before and after the change (manual)
-- [ ] The server container's memory after startup is recorded before and after the change (manual)
+- [x] Repeated searches no longer load the model: on the GPU machine, every search after the first takes under 100 ms (manual; replaced the log-line criterion on 2026-12-09, see Implementation Details)
+- [x] The response time of a repeated `POST /search` on the GPU machine is recorded before and after the change (manual)
+- [x] The server container's memory after startup is recorded before and after the change (manual)
+
+**Implementation Details:**
+- Measured by the user on 2026-12-09 on the GPU machine. Before: `NO-TICKET-bgem3-batch-probe`. After: this branch. Each run rebuilt and restarted the server, then sent four `POST /search` requests through the real API (the fourth repeats the first query and hits the semantic cache).
+
+  | | before | after |
+  |---|---|---|
+  | search times | 1.33, 1.38, 1.22, 1.10 s | 0.41, 0.025, 0.073, 0.099 s |
+  | RAM after startup | 1.55 GiB | 0.93 GiB |
+  | RAM after 4 searches | 2.47 GiB | 1.61 GiB |
+  | GPU memory after startup / after 4 searches | 130 / 1414 MiB | 130 / 1414 MiB |
+
+- Before, each search took 1.1–1.4 s, nearly all of it model loading. After, only the first search is slower (0.41 s: it moves the model to the GPU). The later ones take 25–100 ms, including session and cache handling.
+- GPU memory is the same in both runs: the old version freed each search's model copy before the next one, so it never held more than one copy on the GPU. The cost was load time and RAM churn, not GPU memory.
+- The first criterion asked for the log line `Using BGEM3 embedding model` to appear once. It cannot appear at all: `main.py` imports the routes, which build the model, before it calls `logging.basicConfig`, so INFO messages logged during import are dropped in both versions. With the user's go-ahead the criterion was replaced by the per-search time, which shows the same thing.
 
 ## Follow-ups
+- INFO log messages from module imports are lost: `server/api/app/main.py` configures logging only after importing the routes, which already log (for example the embedding model choice).
 
 ## Open questions
