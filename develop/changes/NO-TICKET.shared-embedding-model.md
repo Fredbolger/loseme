@@ -1,0 +1,104 @@
+---
+ticket: NO-TICKET
+title: One embedding model per server process
+status: approved
+scope: python
+affects: []
+supersedes: []
+created: 2026-12-09
+---
+
+# One embedding model per server process
+
+## Motivation
+Every `POST /search` and `POST /search/chat` builds a new embedding provider,
+which loads BGE-M3 from the Hugging Face cache again. The eval runs measured
+this load at about 0.9 s, ten times the 82 ms a CPU-only search now takes
+(NO-TICKET.bgem3-batch-probe). Each search also allocates a fresh copy of
+the model (about 2 GB in fp32 on CPU) until garbage collection frees it.
+
+The server already loads several copies at startup, because the provider is
+built separately in each place that needs it:
+- the ingest route, at import time;
+- the hybrid Qdrant store, once for the vector size at import time and once
+  in its constructor;
+- the plain Qdrant store, for the vector size at import time;
+- the semantic chunker, whose parameter annotation calls the builder, so
+  importing the module loads a model;
+- the chunker factory, when the semantic chunker is configured.
+
+On the planned CPU-only server (three-tier split) memory and per-search
+latency both matter, so the process should hold exactly one model.
+
+## Scope
+In scope:
+- Building the embedding provider at most once per process; every caller
+  (search, chat, ingest, vector stores, semantic chunker, eval script) gets
+  the same instance.
+- Fixing the semantic chunker's parameter annotation so that importing the
+  module no longer builds a provider.
+- Unit tests that pin both.
+- Measuring search latency and model loads on the GPU machine.
+
+Out of scope:
+- Loading the model lazily or unloading it when idle.
+- Reworking the import-time construction in the ingest route and the vector
+  stores beyond sharing the instance (moving it to app startup is a larger
+  refactor).
+- Thread safety beyond what PyTorch inference already gives: concurrent
+  forward passes on one model in `no_grad` mode are safe; the search routes
+  are `async` and run the encoding on the event loop, so searches do not
+  overlap each other.
+- Batch embedding at indexing time and the unused `LOSEME_USE_CUDA` device
+  (roadmap *Later*).
+
+## Delta
+None — no behavior change. Search results and embeddings are identical;
+only latency and memory change.
+
+## Design
+`wiring.build_embedding_provider` caches its result (`functools.cache`), so
+the first call builds the provider and every later call returns the same
+instance. All construction sites already go through this function, so no
+caller changes. `storage.vector_db.runtime.get_embedding_provider` keeps
+delegating to it.
+
+The configuration (`EMBEDDING_MODEL`) is read once at import of `wiring`
+and never changes in a running process, so a cache without arguments is
+correct.
+
+`SemanticChunker.__init__` annotates `embedder` with
+`build_embedding_provider()`, a call, which Python evaluates when the module
+is imported. The annotation becomes the `EmbeddingProvider` type.
+
+Tests that patch `wiring.build_embedding_provider` or
+`storage.vector_db.runtime.get_embedding_provider` keep working: patching
+replaces the cached function. New tests call `cache_clear()` around
+themselves so no cached provider leaks between tests.
+
+Alternatives considered:
+- Caching only in `runtime.get_embedding_provider`: fixes search but leaves
+  the duplicate copies at startup.
+- Building the provider in the FastAPI lifespan and passing it around:
+  cleaner, but touches every construction site; not needed for the gain.
+
+## Milestones
+
+### M1: Shared provider instance (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] Two calls to `build_embedding_provider` (and to `runtime.get_embedding_provider`) return the same instance and construct the provider once; covered by a test in `tests/test_embeddings.py` with a fake `FlagEmbedding` module, which fails without the change
+- [ ] Two `POST /search` requests construct the provider at most once; covered by a test in `tests/test_embeddings.py`, which fails without the change
+- [ ] Importing `pipeline.chunking.semantic_chunker` constructs no provider; covered by a test, which fails without the change
+
+### M2: Measure on the GPU machine (Status: PENDING)
+The user restarts the server with this change and runs a few searches.
+
+**Acceptance Criteria:**
+- [ ] After startup and three searches, the server log shows the BGE-M3 model being loaded once (`Using BGEM3 embedding model` appears once) (manual)
+- [ ] The response time of a repeated `POST /search` on the GPU machine is recorded before and after the change (manual)
+- [ ] The server container's memory after startup is recorded before and after the change (manual)
+
+## Follow-ups
+
+## Open questions
