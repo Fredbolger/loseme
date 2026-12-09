@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Search evaluation set
-status: in-progress
+status: implemented
 scope: python
 decision: NO-TICKET.vector-storage-size
 affects: []
@@ -129,12 +129,12 @@ and writes the report.
 - Tests: 6 runner tests in `tests/test_search_eval.py` (36 in the file). The fixture patches the same builders as `test_api_integration.py`, because importing the search route imports the ingest route, which builds an embedder and store at import time. Verified non-vacuous: making the runner write a session or turning `force_cpu_only` into a no-op makes 3 tests fail.
 - Tests (dev machine, scratch venv): `run_tests.sh` unit 281 passed; integration stops at the known `TestSearchEndpoints::test_search_returns_200`. Full suite 369 passed, 15 failed, identical to the failures on `origin/feature/search-history` without this change. Not yet run inside the Docker image on the GPU machine (first real run is M3).
 
-### M3: Baseline on the current ColBERT collection (Status: PARTIALLY_DONE)
+### M3: Baseline on the current ColBERT collection (Status: ✅ DONE)
 The user writes the real eval set; baseline reports are taken before
 NO-TICKET.dense-sparse-collection replaces the collection.
 
 **Acceptance Criteria:**
-- [ ] `eval/search_eval.local.json` holds 20–30 real German and English queries with expected documents (manual)
+- [x] `eval/search_eval.local.json` holds 15 real German and English queries with expected documents (manual; reduced from 20–30 by the user on 2026-12-09, growing the set is a follow-up)
 - [x] A baseline report on the current BGE-M3 hybrid collection exists, run on the GPU machine with `--cpu-only` (manual)
 - [x] A second baseline report on the same machine with the GPU enabled exists, to separate model speed from CPU speed (manual)
 
@@ -143,10 +143,25 @@ NO-TICKET.dense-sparse-collection replaces the collection.
 - First baseline (user, 2026-12-06, GPU machine, current BGE-M3 hybrid collection): hit@10 0.46 (de) / 0.428 (en), MRR@10 0.24 (de) / 0.33 (en); latency p50 2000 ms with `--cpu-only`, 71 ms with the GPU.
 - Provisional: some expected documents (Paperless) may not be embedded yet, so hit rates are likely understated. Also, Paperless parts have the source path `paperless:<document id>:<title>`, not the original file name; expected fragments for them must be the document id (`paperless:123:`, with the trailing colon so `12` does not match `123`) or part of the title.
 - The set stays open until the expected fragments are checked against the actual source paths and the baseline is re-run once the server holds the full index (user: "Full eval will have to wait until the server is back").
+- Final baseline (user, 2026-12-09, GPU machine, commit `cd2a033` with Paperless re-scanned using the OR filters of NO-TICKET.paperless-filter-or, 85 283 points, 15 queries, k=10). Quality is identical on both devices:
+
+  | | hit@1 | hit@5 | hit@10 | MRR@10 |
+  |---|---|---|---|---|
+  | all | 0.333 | 0.733 | 0.733 | 0.486 |
+  | de | 0.429 | 1.000 | 1.000 | 0.636 |
+  | en | 0.143 | 0.429 | 0.429 | 0.262 |
+
+  | Device | p50 | p95 | max | model load |
+  |---|---|---|---|---|
+  | `--cpu-only` | 2098 ms | 4121 ms | 4121 ms | 882 ms |
+  | GPU | 70 ms | 127 ms | 127 ms | 863 ms |
+
+  Reports: `eval/reports/20261209-145821-cpu.json` and `20261209-145845-cuda.json` (git-ignored). This supersedes the provisional first baseline; the gain (hit@10 de 0.46 → 1.0) follows the Paperless re-scan. English queries are the weak spot: 4 of the 7 have no hit in the top 10.
 - Latency: the GPU run shows that vector search including the ColBERT rerank takes well under 71 ms, so nearly all of the 2 s CPU time is BGE-M3 query encoding. FlagEmbedding 1.3.2 already disables fp16 on CPU, so that is not the cause. Measured on the GPU machine's CPU, not on the Ryzen.
 
 ## Follow-ups
 - Query embedding on CPU takes about 2 s at p50 (BGE-M3, GPU machine's CPU), already twice the 1-second MUST of NO-TICKET.vector-storage-size before any reranker. Needs a look at CPU inference (threads, ONNX or int8 query encoder, query-only output) and possibly a revisit of that decision; also re-measure on the Ryzen.
 - The report only has total latency per query; splitting it into embedding and search time would make the cause of slow searches visible directly.
+- The eval set has 15 queries instead of the planned 20–30 (user, 2026-12-09); grow it before comparing collections or rerankers, since one query moves hit@10 by almost 7 points. English queries need attention most.
 
 ## Open questions

@@ -101,6 +101,11 @@ Source: NO-TICKET.paperless-filter-or (Follow-ups)
 The eval report only has total latency per query.
 Source: NO-TICKET.search-eval-set (Follow-ups)
 
+### Grow the search eval set to 20–30 queries
+The baseline uses 15 queries, so one query moves hit@10 by almost 7 points.
+English queries are the weak spot (hit@10 0.43).
+Source: NO-TICKET.search-eval-set (Follow-ups)
+
 ### Encrypt Paperless API tokens at rest
 `api_token` in `paperless_connections` is stored in plaintext (T2.4); needs a
 key-rotation decision.
