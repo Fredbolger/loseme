@@ -27,6 +27,9 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 - BGE-M3 encodes single texts without the 256-copy batch probe: search
   82 ms p50 on CPU (was 2.1 s), about 94× faster chunk embedding on the GPU
   (2026-12-09)
+- One embedding model per server process: search 25–100 ms on the GPU
+  (was 1.1–1.4 s with a model load per request), about 0.6 GiB less RAM
+  (2026-12-09)
 
 ## Now
 

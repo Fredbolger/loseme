@@ -1,11 +1,12 @@
 ---
 ticket: NO-TICKET
 title: One embedding model per server process
-status: implemented
+status: archived
 scope: python
 affects: []
 supersedes: []
 created: 2026-12-09
+archived: 2026-12-09
 ---
 
 # One embedding model per server process
