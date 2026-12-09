@@ -2,7 +2,7 @@ from typing import List, Tuple
 import numpy as np
 
 from loseme_core.models import Chunk, DocumentPart
-from wiring import build_embedding_provider
+from loseme_core.domain import EmbeddingProvider
 from loseme_core.ids import make_chunk_id
 
 
@@ -25,7 +25,7 @@ class SemanticChunker:
 
     def __init__(
         self,
-        embedder: build_embedding_provider(),
+        embedder: EmbeddingProvider,
         similarity_threshold: float = 0.75,
         max_chars: int = 1200,
         ):

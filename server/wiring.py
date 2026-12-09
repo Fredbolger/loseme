@@ -1,5 +1,6 @@
 from loseme_core.config import CHUNKER_TYPE, EMBEDDING_MODEL, VECTOR_STORAGE 
 
+import functools
 import logging
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,13 @@ def build_chunker():
 
     raise ValueError(f"Unknown chunker type {CHUNKER_TYPE}")
 
+@functools.cache
 def build_embedding_provider():
+    """Return the process-wide embedding provider, built on first use.
+
+    Cached because each provider loads the model (BGE-M3: about 0.9 s and
+    2 GB); every caller shares one instance.
+    """
     if EMBEDDING_MODEL.startswith("sentence-transformer:"):
         from pipeline.embeddings.sentence_transformer import SentenceTransformerEmbeddingProvider
         logger.info(f"Using SentenceTransformer embedding model: {EMBEDDING_MODEL}")

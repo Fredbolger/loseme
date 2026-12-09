@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: One embedding model per server process
-status: approved
+status: in-progress
 scope: python
 affects: []
 supersedes: []
@@ -84,12 +84,19 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Shared provider instance (Status: PENDING)
+### M1: Shared provider instance (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] Two calls to `build_embedding_provider` (and to `runtime.get_embedding_provider`) return the same instance and construct the provider once; covered by a test in `tests/test_embeddings.py` with a fake `FlagEmbedding` module, which fails without the change
-- [ ] Two `POST /search` requests construct the provider at most once; covered by a test in `tests/test_embeddings.py`, which fails without the change
-- [ ] Importing `pipeline.chunking.semantic_chunker` constructs no provider; covered by a test, which fails without the change
+- [x] Two calls to `build_embedding_provider` (and to `runtime.get_embedding_provider`) return the same instance and construct the provider once; covered by a test in `tests/test_embeddings.py` with a fake `FlagEmbedding` module, which fails without the change
+- [x] Two `POST /search` requests construct the provider at most once; covered by a test in `tests/test_embeddings.py`, which fails without the change
+- [x] Importing `pipeline.chunking.semantic_chunker` constructs no provider; covered by a test, which fails without the change
+
+**Implementation Details:**
+- `server/wiring.py`: `build_embedding_provider` is wrapped in `functools.cache`; no caller changed.
+- `server/pipeline/chunking/semantic_chunker.py`: `embedder` is annotated with `EmbeddingProvider` and the module no longer imports the builder.
+- The annotation bug only fires on Python 3.11 (the server image), which evaluates annotations at import; Python 3.14 (dev venv) evaluates them lazily (PEP 649). The test therefore also reads the annotations with `inspect.get_annotations`, so it fails without the fix on both versions.
+- `tests/test_embeddings.py`: `TestSharedEmbeddingProvider`, 3 tests, using a fake BGE-M3 model that counts its constructions. The search test calls the `POST /search` handler directly twice (no HTTP client) with an in-memory store and a temporary metadata DB. The fixture rebinds the real builder in `storage.vector_db.runtime`, because other test files import it while the builder is patched and leave the mock bound there. Verified non-vacuous: all 3 fail without the change (2 instead of 1 provider, 2 extra loads for two searches, 1 load from the chunker annotation).
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 293 passed. Full suite 377 passed, 19 failed, 1 collection error, identical to before except the 3 new tests. The new tests pass whether `tests/test_search_eval.py` and `tests/test_api_integration.py` run before or after them.
 
 ### M2: Measure on the GPU machine (Status: PENDING)
 The user restarts the server with this change and runs a few searches.
