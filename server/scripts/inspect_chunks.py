@@ -20,8 +20,10 @@ import matplotlib.gridspec as gridspec
 
 from qdrant_client import QdrantClient
 
+from wiring import vector_collection_name
+
 QDRANT_URL  = os.getenv("QDRANT_URL", "http://qdrant:6333")
-COLLECTION  = "chunks"
+COLLECTION  = vector_collection_name()  # SEARCH-003
 OUTPUT_PATH = "/mnt/userdata/chunk_stats.png"
 
 

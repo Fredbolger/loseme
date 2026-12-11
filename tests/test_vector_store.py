@@ -340,3 +340,47 @@ def test_sparse_conversion_keeps_positive_numeric_keys():
     vec = to_qdrant_sparse({"5": 0.4, 9: 0.2, "x": 0.9, 3: 0.0, 4: -0.1})
     assert vec.indices == [5, 9]
     assert vec.values == [0.4, 0.2]
+
+
+# ===========================================================================
+# Maintenance tools use the active collection (SEARCH-003)
+# ===========================================================================
+
+class TestActiveCollection:
+
+    @pytest.mark.parametrize("mode, expected", [
+        ("qdrant", "chunks"),
+        ("qdrant-hybrid", "chunks"),
+        ("qdrant-dense-sparse", "chunks_dense_sparse"),
+    ])
+    def test_collection_name_follows_storage_mode(self, monkeypatch, mode, expected):
+        import wiring
+        monkeypatch.setattr(wiring, "VECTOR_STORAGE", mode)
+        assert wiring.vector_collection_name() == expected
+
+    def test_orphan_audit_deletes_only_from_active_collection(self, monkeypatch):
+        import types
+        import wiring
+        from qdrant_client import QdrantClient, models
+        from api.app import audit_orphan_chunks
+
+        client = QdrantClient(":memory:")
+        for name in ("chunks", "chunks_dense_sparse"):
+            client.create_collection(name, vectors_config={
+                "dense": models.VectorParams(size=2, distance=models.Distance.COSINE)})
+            client.upsert(name, [
+                models.PointStruct(id=1, vector={"dense": [1.0, 0.0]},
+                                   payload={"document_part_id": "known", "chunk_id": "c1"}),
+                models.PointStruct(id=2, vector={"dense": [0.0, 1.0]},
+                                   payload={"document_part_id": "orphan", "chunk_id": "c2"}),
+            ])
+        monkeypatch.setattr(wiring, "VECTOR_STORAGE", "qdrant-dense-sparse")
+        monkeypatch.setattr("storage.vector_db.runtime.get_vector_store",
+                            lambda: types.SimpleNamespace(client=client))
+        monkeypatch.setattr("storage.metadata_db.db.fetch_all",
+                            lambda sql, *a: [{"document_part_id": "known"}])
+
+        audit_orphan_chunks.audit(delete=True)
+
+        assert client.count("chunks_dense_sparse").count == 1
+        assert client.count("chunks").count == 2

@@ -42,6 +42,14 @@ def build_embedding_provider():
 
     raise ValueError(f"Unknown embedding model {EMBEDDING_MODEL}")
 
+def vector_collection_name() -> str:
+    """Qdrant collection of the configured storage mode (SEARCH-003)."""
+    if VECTOR_STORAGE == "qdrant-dense-sparse":
+        from storage.vector_db.qdrant_store_dense_sparse import COLLECTION
+        return COLLECTION
+    return "chunks"
+
+
 def build_vector_store(client):
     if VECTOR_STORAGE == "in-memory":
         from storage.vector_db.in_memory import InMemoryVectorStore

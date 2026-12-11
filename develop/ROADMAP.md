@@ -117,6 +117,17 @@ Source: NO-TICKET.bgem3-batch-probe (Follow-ups)
 messages such as the embedding model choice never reach the log.
 Source: NO-TICKET.shared-embedding-model (Follow-ups)
 
+### Remove the ColBERT compaction script
+`server/scripts/clean_qdrant.py` is an unused one-off script for option C of
+NO-TICKET.vector-storage-size, which was rejected.
+Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
+### Vector store export is broken
+`GET /database/export-vector-store` fails for every Qdrant store (the hybrid
+store calls a method `qdrant-client` lacks; dense-sparse does not implement
+it). Replace with Qdrant snapshots or remove.
+Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
 ### Grow the search eval set to 20–30 queries
 The baseline uses 15 queries, so one query moves hit@10 by almost 7 points.
 English queries are the weak spot (hit@10 0.43).

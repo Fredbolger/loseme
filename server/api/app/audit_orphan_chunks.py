@@ -1,7 +1,8 @@
 """
 audit_orphan_chunks.py
 ──────────────────────
-Scans every point in the Qdrant `chunks` collection and checks whether its
+Scans every point in the Qdrant collection of the configured storage mode
+(`chunks`, or `chunks_dense_sparse` for `qdrant-dense-sparse`) and checks whether its
 `document_part_id` payload field references a document_part row in SQLite.
 
 Points with no matching SQLite row are "orphans" — they waste vector storage
@@ -38,7 +39,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("audit")
 
-COLLECTION = "chunks"
 SCROLL_BATCH = 500
 
 
@@ -46,9 +46,12 @@ def audit(*, delete: bool = False, dry_run: bool = False) -> None:
     from storage.metadata_db.db import fetch_all
     from storage.vector_db.runtime import get_vector_store
     from qdrant_client.models import PointIdsList
+    from wiring import vector_collection_name
 
     store = get_vector_store()
     qdrant_client = store.client
+    collection = vector_collection_name()
+    logger.info("Auditing Qdrant collection '%s'.", collection)
 
     # ── 1. Load all known document_part_ids from SQLite ───────────────────────
     rows = fetch_all("SELECT document_part_id FROM document_parts")
@@ -65,7 +68,7 @@ def audit(*, delete: bool = False, dry_run: bool = False) -> None:
 
     while True:
         results, next_offset = qdrant_client.scroll(
-            collection_name=COLLECTION,
+            collection_name=collection,
             limit=SCROLL_BATCH,
             offset=offset,
             with_payload=["document_part_id", "chunk_id"],
@@ -129,7 +132,7 @@ def audit(*, delete: bool = False, dry_run: bool = False) -> None:
     for start in range(0, len(orphan_point_ids), BATCH_SIZE):
         batch_ids = orphan_point_ids[start : start + BATCH_SIZE]
         qdrant_client.delete(
-            collection_name=COLLECTION,
+            collection_name=collection,
             points_selector=PointIdsList(points=batch_ids),
         )
         deleted += len(batch_ids)

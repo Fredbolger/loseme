@@ -219,11 +219,19 @@ Alternatives considered:
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 306 passed. Full suite 390 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 - Possible issue in the Docker image: the paperless-filter-or change saw `tests/test_search_eval.py` fail on a `scripts` package name clash when collected together with other unit files there. This test also imports from `scripts`; not checked in the image.
 
-### M3: Maintenance tools use the active collection (Status: PENDING)
+### M3: Maintenance tools use the active collection (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `vector_collection_name()` returns `chunks` for `qdrant` and `qdrant-hybrid` and `chunks_dense_sparse` for `qdrant-dense-sparse`; covered by a test
-- [ ] The orphan audit, the chunker repair and the chunk statistics route use `vector_collection_name()`; no hard-coded `"chunks"` collection name remains in them (SEARCH-003); checked by a test that the audit with `--delete` under `qdrant-dense-sparse` deletes only from `chunks_dense_sparse`, and by `grep`
+- [x] `vector_collection_name()` returns `chunks` for `qdrant` and `qdrant-hybrid` and `chunks_dense_sparse` for `qdrant-dense-sparse`; covered by a test
+- [x] The orphan audit, the chunker repair and the chunk statistics route use `vector_collection_name()`; no hard-coded `"chunks"` collection name remains in them (SEARCH-003); checked by a test that the audit with `--delete` under `qdrant-dense-sparse` deletes only from `chunks_dense_sparse`, and by `grep`
+
+**Implementation Details:**
+- `server/wiring.py`: `vector_collection_name()` returns `chunks_dense_sparse` for `qdrant-dense-sparse` and `chunks` otherwise.
+- `api.app.audit_orphan_chunks`: the collection is resolved when the audit runs and logged at the start; the module constant is gone. `api.app.repair_chunker_migration` and the chunk statistics route (`GET /chunks/distribution`) call `vector_collection_name()` instead of a constant.
+- Beyond the criterion: `scripts.inspect_chunks`, the fourth maintenance tool in the README table, also hard-coded `chunks` and now uses the function.
+- `grep` after the change: `"chunks"` as a collection name is left only where it is meant literally: the `qdrant` and `qdrant-hybrid` stores, the migration's source, and `scripts/clean_qdrant.py` (out of scope).
+- `tests/test_vector_store.py`: 4 tests, 3 for the mapping and 1 for the audit. The audit test uses an in-memory Qdrant with both collections, each holding one known and one orphan point; `--delete` under `qdrant-dense-sparse` removes the orphan from `chunks_dense_sparse` only. Verified non-vacuous: with the old audit module the test fails (the orphan stays in `chunks_dense_sparse`).
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 310 passed. Full suite 394 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
 ### M4: Migrate and measure on the GPU machine (Status: PENDING)
 The user runs the migration on the GPU machine, switches the storage mode
@@ -236,5 +244,7 @@ and runs the eval.
 - [ ] An eval run with the GPU is recorded the same way (manual)
 
 ## Follow-ups
+- `server/scripts/clean_qdrant.py` is an unused one-off ColBERT compaction script (option C of the decision, rejected); remove it.
+- `GET /database/export-vector-store` is broken for every Qdrant store: the hybrid store calls `client.export_collection`, which `qdrant-client` does not have, and the dense-sparse store does not implement export. Replace it with Qdrant snapshots, or remove it.
 
 ## Open questions
