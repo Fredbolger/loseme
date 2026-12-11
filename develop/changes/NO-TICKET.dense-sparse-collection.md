@@ -170,7 +170,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Dense-sparse store and search (Status: IMPLEMENTED)
+### M1: Dense-sparse store and search (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] With `qdrant-dense-sparse`, adding a chunk stores a dense and a sparse vector and no ColBERT vector in `chunks_dense_sparse` (SEARCH-001); covered by a test in `tests/test_vector_store.py` against Qdrant's in-memory client
@@ -195,7 +195,7 @@ Alternatives considered:
 - Verified non-vacuous: without the wiring change, 2 tests fail; with equal RRF weights, 1 fails.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 301 passed. Full suite 385 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M2: Migration command (Status: PENDING)
+### M2: Migration command (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] Migrating a hybrid collection of 3 chunks copies identical IDs, dense vectors, sparse vectors and payloads, and leaves the source with its ColBERT vectors (SEARCH-002); covered by a test in `tests/test_migrate_dense_sparse.py` against Qdrant's in-memory client
