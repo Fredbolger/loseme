@@ -1,0 +1,208 @@
+---
+ticket: NO-TICKET
+title: Dense and sparse vector collection without ColBERT
+status: approved
+scope: python
+decision: NO-TICKET.vector-storage-size
+affects: [develop/specs/search.md]
+supersedes: []
+created: 2026-12-11
+---
+
+# Dense and sparse vector collection without ColBERT
+
+## Motivation
+The vector database has grown to hundreds of gigabytes. Nearly all of it is
+BGE-M3's ColBERT output: one 1024-d vector per token, about 1.1 MB per chunk,
+stored with an HNSW index and int8 copies in RAM. Search uses ColBERT only to
+rerank the fused dense + sparse pool. NO-TICKET.vector-storage-size chose
+option B: drop the stored ColBERT vectors and later rerank at query time with
+a multilingual cross-encoder on the CPU (NO-TICKET.cpu-reranker). This change
+is the first half, which is also option A, the fallback. It adds a dense +
+sparse collection, searches it by weighted RRF, and migrates the existing
+vectors on the CPU, without re-embedding.
+
+The evaluation set and baseline exist (NO-TICKET.search-eval-set), and query
+embedding on the CPU now takes about 82 ms (NO-TICKET.bgem3-batch-probe).
+That leaves room for the reranker that follows.
+
+## Scope
+In scope:
+- A new vector storage mode `qdrant-dense-sparse` with its own Qdrant
+  collection `chunks_dense_sparse`: one dense vector (1024-d, cosine) and one
+  sparse vector per chunk, the same payload as today, no ColBERT.
+- Search in that mode: weighted RRF of a sparse and a dense prefetch with
+  the same weights and pool size as today, without a rerank step.
+- A migration command that copies dense and sparse vectors plus payloads
+  from the hybrid collection `chunks` into `chunks_dense_sparse` on the CPU,
+  keeping point IDs. It can be re-run and resumed, and leaves `chunks`
+  untouched.
+- The maintenance tools and the chunk statistics route read the collection
+  of the configured storage mode instead of a hard-coded `chunks`.
+- README: the new mode, the migration and how to switch back.
+- Measuring on the GPU machine: eval quality and CPU latency against the
+  baseline, and the disk size of both collections.
+
+Out of scope:
+- The query-time reranker (NO-TICKET.cpu-reranker).
+- Deleting the old `chunks` collection or the unused `centroids` collection.
+  Both are kept until the decision is confirmed on the Ryzen.
+- Skipping the ColBERT computation in the embedding provider. The store
+  ignores the ColBERT output; computing it costs little next to the model's
+  forward pass. It matters once the GPU worker sends vectors over the LAN
+  (NO-TICKET.three-tier-split).
+- Changing the default storage mode in `.env.server.example`
+  (`qdrant` with MiniLM): BGE-M3 users switch explicitly.
+- `server/scripts/clean_qdrant.py`, a one-off ColBERT compaction script.
+  It is unused, and C was rejected in the decision. Removing it can go to
+  the roadmap.
+
+## Delta
+
+### develop/specs/search.md (NEW SPEC)
+
+#### Purpose
+How the server stores chunk vectors and ranks chunks for a search query.
+This spec covers the BGE-M3 storage modes. The living spec of the whole
+search capability (sessions, cache, chat) follows with the living-specs work.
+
+#### ADDED
+
+##### SEARCH-001: Dense and sparse retrieval without per-token vectors
+With the vector storage mode `qdrant-dense-sparse`, the server stores for
+each chunk one dense vector and one sparse vector from BGE-M3, and no
+per-token (ColBERT) vectors. A search runs a dense and a sparse nearest-
+neighbour search over a pool of `max(3 × top_k, 100)` chunks each. It fuses
+both result lists by weighted reciprocal rank fusion (dense weight 0.5,
+sparse weight 0.3) and returns the best `top_k` chunks of the fused list.
+
+**Rationale:** per-token vectors made up nearly all of the storage; see
+NO-TICKET.vector-storage-size.
+
+**Scenarios:**
+- Given the mode `qdrant-dense-sparse` and an indexed chunk
+  When its vectors are stored
+  Then the collection holds a dense and a sparse vector for it and no per-token vectors.
+- Given chunk A ranked first by the dense search and chunk B ranked first by the sparse search
+  When the results are fused
+  Then A ranks above B (dense weight 0.5 > sparse weight 0.3).
+- Given a query whose embedding has no sparse weights
+  When it is searched
+  Then the search fails with an error instead of returning dense-only results.
+
+##### SEARCH-002: Migrating vectors from the hybrid collection
+An operator can copy all chunks of the hybrid collection into the
+dense-sparse collection without computing embeddings. Each copied chunk keeps
+its point ID, its dense and sparse vectors, and its payload. The hybrid
+collection is not changed. Running the migration again copies the chunks
+again and creates no duplicates. A migration that was interrupted can be
+resumed and goes on from where it stopped. At the end the command reports
+how many chunks each collection holds.
+
+**Scenarios:**
+- Given a hybrid collection with 3 chunks
+  When the migration runs
+  Then the dense-sparse collection holds the same 3 point IDs with identical dense vectors, sparse vectors and payloads
+  And the hybrid collection still holds its 3 chunks with their ColBERT vectors.
+- Given a completed migration
+  When it runs again
+  Then the dense-sparse collection still holds 3 chunks.
+- Given a migration interrupted after the first batch
+  When it is resumed
+  Then it continues after that batch and ends with all chunks copied.
+
+##### SEARCH-003: Maintenance tools use the active collection
+The orphan audit, the chunker repair and the chunk statistics read and
+change the collection of the configured storage mode: `chunks` for `qdrant`
+and `qdrant-hybrid`, `chunks_dense_sparse` for `qdrant-dense-sparse`.
+
+**Scenarios:**
+- Given the mode `qdrant-dense-sparse`
+  When the orphan audit runs with `--delete`
+  Then it deletes orphan points from `chunks_dense_sparse` and leaves `chunks` unchanged.
+
+## Design
+Follows NO-TICKET.vector-storage-size ("Resulting changes":
+dense-sparse-collection).
+
+- **Store**: a new `QdrantVectorStoreDenseSparse` in
+  `server/storage/vector_db/qdrant_store_dense_sparse.py`. It implements the
+  same interface as the hybrid store, and its `search` is the hybrid store's
+  inner prefetch made the outer query: two prefetches (sparse, dense) and a
+  weighted `RrfQuery`, limited to `top_k`. `add` requires dense and sparse,
+  and ignores `colbert_vec`. The collection gets the dense vector with
+  int8 scalar quantization kept in RAM, as the decision describes for
+  today's collection, and the sparse index on disk. It creates no
+  centroids collection. The sparse-vector conversion moves into a shared
+  helper used by both stores.
+- **Wiring**: `build_vector_store` accepts `qdrant-dense-sparse` (BGE-M3
+  only, like `qdrant-hybrid`). A function `vector_collection_name()` in
+  `wiring` maps the storage mode to its collection. The two maintenance
+  scripts and the chunk statistics route use it.
+- **Migration**: `python -m scripts.migrate_dense_sparse` in the server
+  container scrolls `chunks` with the `dense` and `sparse` vectors and the
+  payload, in batches of 256, and upserts each batch into
+  `chunks_dense_sparse` with the same IDs. It creates the target collection
+  if missing. After each batch it writes the scroll offset to a progress
+  file (default `/var/lib/loseme/metadata/migrate_dense_sparse.offset`, in
+  the metadata volume), so `--resume` continues there. Without `--resume`
+  it starts from the beginning; upserts by ID make that safe. It ends by
+  printing both point counts. It runs with the server stopped or idle:
+  chunks added to `chunks` during the copy are only picked up by a later
+  run.
+- **Switching**: set `LOSEME_VECTOR_STORAGE=qdrant-dense-sparse` and restart.
+  Switching back to `qdrant-hybrid` works as long as `chunks` exists, but
+  chunks indexed in the meantime exist only in the new collection.
+- **Tests**: Qdrant's in-memory client (`QdrantClient(":memory:")`)
+  supports named dense and sparse vectors, multivectors and weighted RRF.
+  The store and the migration are therefore tested against it without a
+  server.
+
+Alternatives considered:
+- A flag on the hybrid store instead of a new class: the search query
+  differs in its structure (no outer ColBERT query), and two small classes
+  are clearer than branches in one.
+- Migrating into the same collection by deleting the ColBERT vector: Qdrant
+  cannot drop a named vector from an existing collection, and it would make
+  the change irreversible before the Ryzen check.
+- Re-embedding instead of copying: needs the GPU machine for hours and
+  gives the same vectors.
+
+## Milestones
+
+### M1: Dense-sparse store and search (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] With `qdrant-dense-sparse`, adding a chunk stores a dense and a sparse vector and no ColBERT vector in `chunks_dense_sparse` (SEARCH-001); covered by a test in `tests/test_vector_store.py` against Qdrant's in-memory client
+- [ ] Search fuses dense and sparse results with weights 0.5/0.3: a chunk ranked first by dense ranks above one ranked first by sparse (SEARCH-001); covered by a test
+- [ ] Searching with an embedding that has no sparse weights raises an error (SEARCH-001); covered by a test
+- [ ] `build_vector_store` returns the new store for `qdrant-dense-sparse` and rejects it for a non-BGE-M3 model; covered by a test
+
+### M2: Migration command (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] Migrating a hybrid collection of 3 chunks copies identical IDs, dense vectors, sparse vectors and payloads, and leaves the source with its ColBERT vectors (SEARCH-002); covered by a test in `tests/test_migrate_dense_sparse.py` against Qdrant's in-memory client
+- [ ] Running the migration twice leaves 3 chunks in the target (SEARCH-002); covered by a test
+- [ ] After a run interrupted following the first batch (batch size 2), `--resume` continues from the saved offset and completes the copy (SEARCH-002); covered by a test
+- [ ] The command prints the point counts of both collections; covered by a test
+- [ ] The README describes the new storage mode, the migration command and switching back
+
+### M3: Maintenance tools use the active collection (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] `vector_collection_name()` returns `chunks` for `qdrant` and `qdrant-hybrid` and `chunks_dense_sparse` for `qdrant-dense-sparse`; covered by a test
+- [ ] The orphan audit, the chunker repair and the chunk statistics route use `vector_collection_name()`; no hard-coded `"chunks"` collection name remains in them (SEARCH-003); checked by a test that the audit with `--delete` under `qdrant-dense-sparse` deletes only from `chunks_dense_sparse`, and by `grep`
+
+### M4: Migrate and measure on the GPU machine (Status: PENDING)
+The user runs the migration on the GPU machine, switches the storage mode
+and runs the eval.
+
+**Acceptance Criteria:**
+- [ ] The migration reports the same point count for `chunks` and `chunks_dense_sparse` (manual)
+- [ ] The disk size of both collections is recorded and `chunks_dense_sparse` is at least ten times smaller (manual)
+- [ ] An eval run with `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded with quality and latency; the user judges whether the quality change is acceptable as an interim state until the reranker (manual)
+- [ ] An eval run with the GPU is recorded the same way (manual)
+
+## Follow-ups
+
+## Open questions
