@@ -227,7 +227,7 @@ Alternatives considered:
 
 **Implementation Details:**
 - `server/wiring.py`: `vector_collection_name()` returns `chunks_dense_sparse` for `qdrant-dense-sparse` and `chunks` otherwise.
-- `api.app.audit_orphan_chunks`: the collection is resolved when the audit runs and logged at the start; the module constant is gone. `api.app.repair_chunker_migration` and the chunk statistics route (`GET /chunks/distribution`) call `vector_collection_name()` instead of a constant.
+- `api.app.audit_orphan_chunks`: the collection is resolved when the audit runs and logged at the start; the module constant is gone. `api.app.repair_chunker_migration` and the chunk statistics route (`GET /chunks/stats/distribution`) call `vector_collection_name()` instead of a constant.
 - Beyond the criterion: `scripts.inspect_chunks`, the fourth maintenance tool in the README table, also hard-coded `chunks` and now uses the function.
 - `grep` after the change: `"chunks"` as a collection name is left only where it is meant literally: the `qdrant` and `qdrant-hybrid` stores, the migration's source, and `scripts/clean_qdrant.py` (out of scope).
 - `tests/test_vector_store.py`: 4 tests, 3 for the mapping and 1 for the audit. The audit test uses an in-memory Qdrant with both collections, each holding one known and one orphan point; `--delete` under `qdrant-dense-sparse` removes the orphan from `chunks_dense_sparse` only. Verified non-vacuous: with the old audit module the test fails (the orphan stays in `chunks_dense_sparse`).
