@@ -13,6 +13,7 @@ from loseme_core.models import Chunk
 from wiring import build_embedding_provider
 from loseme_core.domain import EmbeddingOutput
 from storage.vector_db.vector_store import VectorStore
+from storage.vector_db.sparse import to_qdrant_sparse
 from storage.metadata_db.db import get_connection
 from storage.vector_db.migrations import run_vector_migrations
 
@@ -124,26 +125,7 @@ class QdrantVectorStoreHybrid(VectorStore):
     
     def create_sparse_vector(self, sparse_data):
         """Convert BGE-M3 sparse output to Qdrant sparse vector format"""
-        sparse_indices = []
-        sparse_values = []
-
-        for key, value in sparse_data.items():
-            # Only process positive values
-            if float(value) > 0:
-                # Handle string keys
-                if isinstance(key, str):
-                    if key.isdigit():
-                        key = int(key)
-                    else:
-                        continue
-
-                sparse_indices.append(key)
-                sparse_values.append(float(value))
-
-        return SparseVector(
-            indices=sparse_indices,
-            values=sparse_values
-        )
+        return to_qdrant_sparse(sparse_data)
 
 
     def search(

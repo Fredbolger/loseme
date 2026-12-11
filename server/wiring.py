@@ -55,5 +55,11 @@ def build_vector_store(client):
             raise ValueError("Qdrant hybrid storage requires 'hybrid' embedding model")
         from storage.vector_db.qdrant_store_hybrid import QdrantVectorStoreHybrid
         return  QdrantVectorStoreHybrid(client)
+    elif VECTOR_STORAGE == "qdrant-dense-sparse":
+        # Dense + sparse vectors need BGE-M3 as well (SEARCH-001)
+        if EMBEDDING_MODEL not in ["bge-m3"]:
+            raise ValueError("Qdrant dense-sparse storage requires the 'bge-m3' embedding model")
+        from storage.vector_db.qdrant_store_dense_sparse import QdrantVectorStoreDenseSparse
+        return QdrantVectorStoreDenseSparse(client)
 
     raise ValueError(f"Unknown vector storage type {VECTOR_STORAGE}")

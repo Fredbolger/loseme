@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Dense and sparse vector collection without ColBERT
-status: approved
+status: in-progress
 scope: python
 decision: NO-TICKET.vector-storage-size
 affects: [develop/specs/search.md]
@@ -170,13 +170,30 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Dense-sparse store and search (Status: PENDING)
+### M1: Dense-sparse store and search (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] With `qdrant-dense-sparse`, adding a chunk stores a dense and a sparse vector and no ColBERT vector in `chunks_dense_sparse` (SEARCH-001); covered by a test in `tests/test_vector_store.py` against Qdrant's in-memory client
-- [ ] Search fuses dense and sparse results with weights 0.5/0.3: a chunk ranked first by dense ranks above one ranked first by sparse (SEARCH-001); covered by a test
-- [ ] Searching with an embedding that has no sparse weights raises an error (SEARCH-001); covered by a test
-- [ ] `build_vector_store` returns the new store for `qdrant-dense-sparse` and rejects it for a non-BGE-M3 model; covered by a test
+- [x] With `qdrant-dense-sparse`, adding a chunk stores a dense and a sparse vector and no ColBERT vector in `chunks_dense_sparse` (SEARCH-001); covered by a test in `tests/test_vector_store.py` against Qdrant's in-memory client
+- [x] Search fuses dense and sparse results with weights 0.5/0.3: a chunk ranked first by dense ranks above one ranked first by sparse (SEARCH-001); covered by a test
+- [x] Searching with an embedding that has no sparse weights raises an error (SEARCH-001); covered by a test
+- [x] `build_vector_store` returns the new store for `qdrant-dense-sparse` and rejects it for a non-BGE-M3 model; covered by a test
+
+**Implementation Details:**
+- `server/storage/vector_db/qdrant_store_dense_sparse.py`: `QdrantVectorStoreDenseSparse`, collection `chunks_dense_sparse`. The collection holds dense (1024, cosine, int8 scalar quantization in RAM) and sparse (index on disk). `collection_config()` and `ensure_collection()` are module functions, so the migration (M2) creates the same collection. Point IDs are derived from the chunk ID exactly as in the hybrid store.
+- Search is the hybrid store's inner prefetch moved up to the outer query: sparse and dense prefetches with `max(3 × top_k, 100)` each, and a weighted `RrfQuery` (sparse 0.3, dense 0.5), limited to `top_k`.
+- Unlike the hybrid store, the new store loads no embedding model (the vector size is the constant 1024) and runs no legacy vector migrations (001–005: payload backfills and centroids). Migrated points already carry their backfilled payloads, and new points are written complete.
+- `export` raises `NotImplementedError`. The hybrid store's export is broken too: `qdrant-client` has no `export_collection`, so `/database/export-vector-store` already fails today.
+- `server/storage/vector_db/sparse.py`: `to_qdrant_sparse`, the sparse conversion moved out of the hybrid store, which now delegates to it.
+- `server/wiring.py`: `build_vector_store` accepts `qdrant-dense-sparse`, only with `bge-m3`.
+- `tests/test_vector_store.py`: 8 new tests against `QdrantClient(":memory:")`, which supports named dense and sparse vectors and weighted RRF:
+  - storage without ColBERT
+  - fusion order with the weights, and the reverse order with the weights swapped
+  - an error without sparse weights
+  - removing chunks
+  - building the store through the wiring, and rejecting it for another model
+  - the sparse conversion
+- Verified non-vacuous: without the wiring change, 2 tests fail; with equal RRF weights, 1 fails.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 301 passed. Full suite 385 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
 ### M2: Migration command (Status: PENDING)
 
