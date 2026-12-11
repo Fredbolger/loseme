@@ -195,14 +195,29 @@ Alternatives considered:
 - Verified non-vacuous: without the wiring change, 2 tests fail; with equal RRF weights, 1 fails.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 301 passed. Full suite 385 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M2: Migration command (Status: IMPLEMENTING)
+### M2: Migration command (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] Migrating a hybrid collection of 3 chunks copies identical IDs, dense vectors, sparse vectors and payloads, and leaves the source with its ColBERT vectors (SEARCH-002); covered by a test in `tests/test_migrate_dense_sparse.py` against Qdrant's in-memory client
-- [ ] Running the migration twice leaves 3 chunks in the target (SEARCH-002); covered by a test
-- [ ] After a run interrupted following the first batch (batch size 2), `--resume` continues from the saved offset and completes the copy (SEARCH-002); covered by a test
-- [ ] The command prints the point counts of both collections; covered by a test
-- [ ] The README describes the new storage mode, the migration command and switching back
+- [x] Migrating a hybrid collection of 3 chunks copies identical IDs, dense vectors, sparse vectors and payloads, and leaves the source with its ColBERT vectors (SEARCH-002); covered by a test in `tests/test_migrate_dense_sparse.py` against Qdrant's in-memory client
+- [x] Running the migration twice leaves 3 chunks in the target (SEARCH-002); covered by a test
+- [x] After a run interrupted following the first batch (batch size 2), `--resume` continues from the saved offset and completes the copy (SEARCH-002); covered by a test
+- [x] The command prints the point counts of both collections; covered by a test
+- [x] The README describes the new storage mode, the migration command and switching back
+
+**Implementation Details:**
+- `server/scripts/migrate_dense_sparse.py`: `migrate()` and the `main` CLI (`--source`, `--target`, `--batch-size` default 256, `--progress-file`, `--resume`; exit code 2 if the source collection is missing). It scrolls the source with only the `dense` and `sparse` vectors, so ColBERT is never read, and upserts each batch with the same IDs and payload. It creates the target through the store's `ensure_collection`, so the configuration is identical.
+- Progress: after each batch except the last, the next scroll offset (a point ID) is written atomically, through a temp file and rename, to `/var/lib/loseme/metadata/migrate_dense_sparse.offset`, in the metadata volume. A completed run removes the file. `--resume` without a file starts from the beginning.
+- Beyond the criteria: points without a dense or sparse vector are skipped and counted, and the command reports them. A missing source collection gives a clear error.
+- README: the storage-mode table under "Embedding Models", a section "Moving from `qdrant-hybrid` to `qdrant-dense-sparse`" (stop the server, run the migration, switch the setting, switch back), and the maintenance-scripts row.
+- `tests/test_migrate_dense_sparse.py` (5 tests, added to the unit list of `run_tests.sh`) runs against Qdrant's in-memory client with a hybrid collection of 3 chunks:
+  - copy with identical IDs, vectors and payloads; the source keeps its ColBERT vectors
+  - a re-run creates no duplicates
+  - an interruption in the second batch (batch size 2), then a resume that copies only the remaining chunk
+  - the printed counts
+  - the error for a missing source
+- Verified non-vacuous: ignoring the saved offset fails the resume test; copying all vectors, ColBERT included, fails 4 tests.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 306 passed. Full suite 390 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
+- Possible issue in the Docker image: the paperless-filter-or change saw `tests/test_search_eval.py` fail on a `scripts` package name clash when collected together with other unit files there. This test also imports from `scripts`; not checked in the image.
 
 ### M3: Maintenance tools use the active collection (Status: PENDING)
 

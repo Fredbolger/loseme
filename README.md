@@ -141,7 +141,7 @@ The server exposes the API on port `8000` and Qdrant on port `6333`.
 | `QDRANT_URL` | Qdrant instance URL | `http://qdrant:6333` |
 | `LOSEME_EMBEDDING_MODEL` | Embedding model to use | `sentence-transformer:all-MiniLM-L6-v2` |
 | `LOSEME_CHUNKER` | Chunker type: `simple`, `sentence`, `semantic` | `simple` |
-| `LOSEME_VECTOR_STORAGE` | Vector store: `qdrant`, `qdrant-hybrid` (BGE-M3), `in-memory` (tests) | `qdrant` |
+| `LOSEME_VECTOR_STORAGE` | Vector store: `qdrant`, `qdrant-hybrid` or `qdrant-dense-sparse` (BGE-M3), `in-memory` (tests) | `qdrant` |
 | `LOSEME_USE_CUDA` | Run BGE-M3 on the GPU (`true` / `false`) | `false` |
 | `LOSEME_API_KEY` | Optional API key for auth | *(empty = disabled)* |
 
@@ -279,9 +279,29 @@ Configure via `LOSEME_EMBEDDING_MODEL` in `.env.server`.
 | `sentence-transformer:all-MiniLM-L6-v2` | MiniLM | Default, fast, CPU-friendly |
 | `sentence-transformer:all-mpnet-base-v2` | MPNet | Better quality, slower |
 | `nomic-ai/nomic-embed-text-v1` | Nomic | Good quality, requires `trust_remote_code` |
-| `bge-m3` | BGE-M3 | Best quality, hybrid search (dense + sparse + ColBERT), GPU recommended |
+| `bge-m3` | BGE-M3 | Best quality, hybrid search (dense + sparse, optionally ColBERT), GPU recommended |
 
-BGE-M3 requires `LOSEME_VECTOR_STORAGE=qdrant-hybrid`.
+BGE-M3 requires one of two vector storage modes:
+
+| `LOSEME_VECTOR_STORAGE` | Collection | Search |
+|---|---|---|
+| `qdrant-hybrid` | `chunks` | Weighted RRF of dense and sparse, reranked with stored ColBERT vectors (about 1 MB per chunk) |
+| `qdrant-dense-sparse` | `chunks_dense_sparse` | Weighted RRF of dense and sparse, no per-token vectors (a few kB per chunk) |
+
+### Moving from `qdrant-hybrid` to `qdrant-dense-sparse`
+
+The existing dense and sparse vectors are copied; nothing is re-embedded and `chunks` stays as it is. Stop the server (or make sure nothing is indexing), then:
+
+```bash
+docker compose -f docker-compose.server.yml stop server
+docker compose -f docker-compose.server.yml run --rm server python -m scripts.migrate_dense_sparse
+```
+
+- The command prints the point count of both collections at the end; they should match.
+- If it is interrupted, run it again with `--resume` to continue after the last completed batch. Without `--resume` it starts over, which is safe: points are written by ID, so nothing is duplicated.
+- Then set `LOSEME_VECTOR_STORAGE=qdrant-dense-sparse` in `.env.server` and start the server.
+
+To switch back, set `qdrant-hybrid` again. Chunks indexed after the switch exist only in `chunks_dense_sparse`, so they are missing from `chunks`; if you switch back for good, re-index those sources (for example a forced rescan).
 
 ---
 
@@ -370,6 +390,7 @@ Run these inside the server container with `docker compose -f docker-compose.ser
 | `scripts.inspect_chunks` | Print chunk size stats and generate distribution plots |
 | `api.app.audit_orphan_chunks` | Find and optionally delete Qdrant points with no matching SQLite record (`--delete`, `--dry-run`) |
 | `api.app.repair_chunker_migration` | Fix rows where chunker metadata is stale after a mid-run upgrade (`--dry-run`, `--limit N`, `--part-id <id>`) |
+| `scripts.migrate_dense_sparse` | Copy dense and sparse vectors from `chunks` to `chunks_dense_sparse` without re-embedding (`--resume`, `--batch-size`); see [Moving from `qdrant-hybrid` to `qdrant-dense-sparse`](#moving-from-qdrant-hybrid-to-qdrant-dense-sparse) |
 | `scripts.eval_search` | Measure search quality (hit@1/5/10, MRR@10) and latency on an evaluation set (`--set`, `--k`, `--cpu-only`, `--output`, `--compare`) |
 
 ### Search evaluation
