@@ -64,6 +64,35 @@ def rerank(query: str, payloads: Sequence[dict], score: Callable[[list], Sequenc
     return [payloads[i] for i in order]
 
 
+def load_cross_encoder(name: str, device: str, batch_size: int = 16,
+                       max_length: int = 512) -> Callable[[list], list[float]]:
+    """A cross-encoder scorer for (query, text) pairs, loaded with plain transformers.
+
+    Not via sentence_transformers: in the server image it imports torchvision,
+    whose version does not match torch.
+    """
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(name, trust_remote_code=True)
+    model = AutoModelForSequenceClassification.from_pretrained(name, trust_remote_code=True)
+    model = model.to(device).eval()
+    if device != "cpu":
+        model = model.half()
+
+    def score(pairs: list) -> list[float]:
+        scores: list[float] = []
+        with torch.no_grad():
+            for start in range(0, len(pairs), batch_size):
+                batch = pairs[start:start + batch_size]
+                enc = tokenizer([q for q, _ in batch], [t for _, t in batch], padding=True,
+                                truncation=True, max_length=max_length, return_tensors="pt").to(device)
+                scores.extend(model(**enc).logits.view(-1).float().cpu().tolist())
+        return scores
+
+    return score
+
+
 def _qdrant_variants(client) -> dict[str, Callable[..., Search]]:
     from qdrant_client import models
     from storage.vector_db.sparse import to_qdrant_sparse
@@ -122,13 +151,10 @@ def build_variants(client, rerankers: Sequence[str], rerank_pool: int, device: s
     for name in ("hybrid-colbert", "ds-rrf-s0.3-d0.5 (current)", "ds-dbsf"):
         variants[f"{name}+dedup"] = lambda emb, q, k, s=base[name]: dedupe_by_document(s(emb, q, 5 * k))[:k]
     if rerankers:
-        from sentence_transformers import CrossEncoder
         current = base["ds-rrf-s0.3-d0.5 (current)"]
         for model_name in rerankers:
             print(f"loading reranker {model_name} ...", file=sys.stderr)
-            model = CrossEncoder(model_name, max_length=512, device=device,
-                                 trust_remote_code=True)
-            score = lambda pairs, m=model: m.predict(pairs, batch_size=16, show_progress_bar=False)
+            score = load_cross_encoder(model_name, device)
             short = model_name.split("/")[-1]
             variants[f"ds+rerank:{short}"] = (
                 lambda emb, q, k, sc=score: rerank(q, current(emb, q, rerank_pool), sc)[:k])

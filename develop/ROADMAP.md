@@ -128,6 +128,21 @@ store calls a method `qdrant-client` lacks; dense-sparse does not implement
 it). Replace with Qdrant snapshots or remove.
 Source: NO-TICKET.dense-sparse-collection (Follow-ups)
 
+### Server image: torchvision does not match torch
+Importing `sentence_transformers` fails in the image (`torchvision::nms does
+not exist`), so `sentence-transformer:` embedding models are broken there.
+Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
+### qdrant-client and Qdrant server versions drift apart
+Client 1.20 against server 1.16.3 triggers an incompatibility warning; pin
+the client or upgrade the server.
+Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
+### Eval reports model load time as zero
+Since the shared embedding model, the provider is built before the eval's
+timer starts.
+Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
 ### Grow the search eval set to 20–30 queries
 The baseline uses 15 queries, so one query moves hit@10 by almost 7 points.
 English queries are the weak spot (hit@10 0.43).

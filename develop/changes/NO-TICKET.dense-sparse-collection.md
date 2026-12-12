@@ -244,6 +244,10 @@ and runs the eval.
 - [ ] An eval run with the GPU is recorded the same way (manual)
 
 ## Follow-ups
+- The server image's `torchvision` does not match its `torch` (`operator torchvision::nms does not exist`), so importing `sentence_transformers` fails: the `sentence-transformer:` embedding models and any `sentence_transformers` cross-encoder are broken in the image. Pin matching versions or drop `torchvision`.
+- `qdrant-client` 1.20 in the image talks to Qdrant server 1.16.3 and warns that the versions are incompatible (more than one minor version apart). Pin the client or upgrade the server.
+- `eval_search` reports `model_load_ms` close to 0 since NO-TICKET.shared-embedding-model: importing the search route already builds the shared provider before the timer starts. Time the first build instead, or drop the field.
+- `chunks1` (9.9 GB) on the GPU machine is left over from `clean_qdrant.py`; delete it together with `chunks` once the decision is confirmed on the Ryzen.
 - `server/scripts/clean_qdrant.py` is an unused one-off ColBERT compaction script (option C of the decision, rejected); remove it.
 - `GET /database/export-vector-store` is broken for every Qdrant store: the hybrid store calls `client.export_collection`, which `qdrant-client` does not have, and the dense-sparse store does not implement export. Replace it with Qdrant snapshots, or remove it.
 
