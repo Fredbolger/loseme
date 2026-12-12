@@ -34,6 +34,7 @@ UNIT_FILES="
   tests/test_chunkers.py
   tests/test_vector_store.py
   tests/test_migrate_dense_sparse.py
+  tests/test_eval_variants.py
   tests/test_embeddings.py
   tests/test_extractors.py
   tests/test_metadata_db.py

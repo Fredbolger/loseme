@@ -392,6 +392,7 @@ Run these inside the server container with `docker compose -f docker-compose.ser
 | `api.app.repair_chunker_migration` | Fix rows where chunker metadata is stale after a mid-run upgrade (`--dry-run`, `--limit N`, `--part-id <id>`) |
 | `scripts.migrate_dense_sparse` | Copy dense and sparse vectors from `chunks` to `chunks_dense_sparse` without re-embedding (`--resume`, `--batch-size`); see [Moving from `qdrant-hybrid` to `qdrant-dense-sparse`](#moving-from-qdrant-hybrid-to-qdrant-dense-sparse) |
 | `scripts.eval_search` | Measure search quality (hit@1/5/10, MRR@10) and latency on an evaluation set (`--set`, `--k`, `--cpu-only`, `--output`, `--compare`) |
+| `scripts.eval_variants` | Experiment: compare search variants (fusion weights, DBSF, pool size, per-document dedup, cross-encoder rerank) on the eval set in one run (`--cpu-only`, `--rerankers`, `--rerank-pool`, `--output`) |
 
 ### Search evaluation
 

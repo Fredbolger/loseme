@@ -1,0 +1,219 @@
+"""
+Compare search variants on the eval set in one run
+(experiment for NO-TICKET.dense-sparse-collection, M4).
+
+    python -m scripts.eval_variants [--cpu-only] [--rerankers MODEL,MODEL] [--rerank-pool 30]
+
+Every query is embedded once; each variant then searches with the same
+embedding, so the variants differ only in retrieval, fusion and reranking.
+Latency per variant is search (+ rerank) time, without query embedding,
+which is reported once.
+
+Variants:
+- hybrid-colbert   today's `qdrant-hybrid` search on `chunks` (reference)
+- ds-*             searches on `chunks_dense_sparse` with different fusion
+                   weights, fusion methods and pool sizes
+- *+dedup          the same, keeping only the best chunk per document part
+- *+rerank:<model> the fused pool reranked by a cross-encoder on chunk text
+
+Read-only: nothing is written to Qdrant or the metadata database. Reports go
+to stdout and, with --output, to a JSON file (git-ignored under eval/reports).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+from scripts.eval_search import (
+    DEFAULT_K, DEFAULT_SET, aggregate_ranks, detect_device, first_match_rank,
+    force_cpu_only, latency_stats, load_eval_set, EvalSetError,
+)
+
+HYBRID = "chunks"
+DENSE_SPARSE = "chunks_dense_sparse"
+PAYLOAD = ["source_path", "document_part_id", "text"]
+
+Search = Callable[[object, str, int], list]   # (embedding, query text, k) -> payloads
+
+
+def dedupe_by_document(payloads: Sequence[dict]) -> list[dict]:
+    """Keep the first (best-ranked) chunk of each document part, in order."""
+    seen: set = set()
+    out = []
+    for p in payloads:
+        key = p.get("document_part_id") or p.get("source_path")
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(p)
+    return out
+
+
+def rerank(query: str, payloads: Sequence[dict], score: Callable[[list], Sequence[float]]) -> list[dict]:
+    """Order payloads by a cross-encoder score of (query, chunk text), best first."""
+    if not payloads:
+        return []
+    scores = score([(query, p.get("text", "")) for p in payloads])
+    order = sorted(range(len(payloads)), key=lambda i: -float(scores[i]))
+    return [payloads[i] for i in order]
+
+
+def _qdrant_variants(client) -> dict[str, Callable[..., Search]]:
+    from qdrant_client import models
+    from storage.vector_db.sparse import to_qdrant_sparse
+
+    def prefetches(emb, pool):
+        return [
+            models.Prefetch(query=to_qdrant_sparse(emb.sparse), using="sparse", limit=pool),
+            models.Prefetch(query=list(emb.dense), using="dense", limit=pool),
+        ]
+
+    def fused(collection, fusion, pool=None):
+        def search(emb, query, limit):
+            p = pool or max(3 * limit, 100)
+            hits = client.query_points(collection, prefetch=prefetches(emb, p), query=fusion,
+                                       with_payload=PAYLOAD, limit=limit)
+            return [h.payload for h in hits.points]
+        return search
+
+    def single(collection, using):
+        def search(emb, query, limit):
+            q = to_qdrant_sparse(emb.sparse) if using == "sparse" else list(emb.dense)
+            hits = client.query_points(collection, query=q, using=using, with_payload=PAYLOAD, limit=limit)
+            return [h.payload for h in hits.points]
+        return search
+
+    def hybrid_colbert(emb, query, limit):
+        p = max(3 * limit, 100)
+        hits = client.query_points(
+            HYBRID,
+            prefetch=[models.Prefetch(prefetch=prefetches(emb, p),
+                                      query=models.RrfQuery(rrf=models.Rrf(weights=[0.3, 0.5])),
+                                      limit=p)],
+            query=emb.colbert_vec, using="colbert", with_payload=PAYLOAD, limit=limit)
+        return [h.payload for h in hits.points]
+
+    def rrf(sparse_w, dense_w):
+        return models.RrfQuery(rrf=models.Rrf(weights=[sparse_w, dense_w]))
+
+    return {
+        "hybrid-colbert": hybrid_colbert,
+        "ds-rrf-s0.3-d0.5 (current)": fused(DENSE_SPARSE, rrf(0.3, 0.5)),
+        "ds-rrf-equal": fused(DENSE_SPARSE, models.FusionQuery(fusion=models.Fusion.RRF)),
+        "ds-rrf-s0.2-d0.8": fused(DENSE_SPARSE, rrf(0.2, 0.8)),
+        "ds-rrf-s0.5-d0.3": fused(DENSE_SPARSE, rrf(0.5, 0.3)),
+        "ds-dbsf": fused(DENSE_SPARSE, models.FusionQuery(fusion=models.Fusion.DBSF)),
+        "ds-rrf-current-pool30": fused(DENSE_SPARSE, rrf(0.3, 0.5), pool=30),
+        "ds-rrf-current-pool300": fused(DENSE_SPARSE, rrf(0.3, 0.5), pool=300),
+        "ds-dense-only": single(DENSE_SPARSE, "dense"),
+        "ds-sparse-only": single(DENSE_SPARSE, "sparse"),
+    }
+
+
+def build_variants(client, rerankers: Sequence[str], rerank_pool: int, device: str) -> dict[str, Search]:
+    base = _qdrant_variants(client)
+    variants: dict[str, Search] = dict(base)
+    for name in ("hybrid-colbert", "ds-rrf-s0.3-d0.5 (current)", "ds-dbsf"):
+        variants[f"{name}+dedup"] = lambda emb, q, k, s=base[name]: dedupe_by_document(s(emb, q, 5 * k))[:k]
+    if rerankers:
+        from sentence_transformers import CrossEncoder
+        current = base["ds-rrf-s0.3-d0.5 (current)"]
+        for model_name in rerankers:
+            print(f"loading reranker {model_name} ...", file=sys.stderr)
+            model = CrossEncoder(model_name, max_length=512, device=device,
+                                 trust_remote_code=True)
+            score = lambda pairs, m=model: m.predict(pairs, batch_size=16, show_progress_bar=False)
+            short = model_name.split("/")[-1]
+            variants[f"ds+rerank:{short}"] = (
+                lambda emb, q, k, sc=score: rerank(q, current(emb, q, rerank_pool), sc)[:k])
+            variants[f"ds+rerank:{short}+dedup"] = (
+                lambda emb, q, k, sc=score: dedupe_by_document(rerank(q, current(emb, q, rerank_pool), sc))[:k])
+    return variants
+
+
+def run(queries, variants: dict[str, Search], embed, k: int) -> dict:
+    embeddings, embed_times = [], []
+    embed(queries[0].query)  # warm-up
+    for q in queries:
+        t = time.perf_counter()
+        embeddings.append(embed(q.query))
+        embed_times.append(time.perf_counter() - t)
+
+    results = {}
+    for name, search in variants.items():
+        search(embeddings[0], queries[0].query, k)  # warm-up
+        ranks, times, per_query = [], [], {}
+        for q, emb in zip(queries, embeddings):
+            t = time.perf_counter()
+            payloads = search(emb, q.query, k)
+            times.append(time.perf_counter() - t)
+            paths = [p.get("source_path") for p in payloads[:k]]
+            rank = first_match_rank(paths, q.expected, k)
+            ranks.append(rank)
+            per_query[q.id] = rank
+        results[name] = {**aggregate_ranks(ranks, k), **latency_stats(times), "ranks": per_query}
+    return {"embed": latency_stats(embed_times), "variants": results}
+
+
+def format_table(report: dict, k: int, reference: str = "hybrid-colbert") -> str:
+    ref = report["variants"].get(reference, {}).get("ranks", {})
+    lines = [f"query embedding: p50 {report['embed']['latency_p50_ms']:.0f} ms",
+             f"{'variant':38} {'hit@1':>6} {'hit@5':>6} {'hit@10':>6} {'mrr':>6} {'p50 ms':>7}  vs {reference} (hit@{k})"]
+    for name, r in report["variants"].items():
+        lost = [q for q, rank in ref.items() if rank is not None and r["ranks"].get(q) is None]
+        gained = [q for q, rank in ref.items() if rank is None and r["ranks"].get(q) is not None]
+        diff = ("" if name == reference else
+                f"lost {', '.join(lost) or '-'}; gained {', '.join(gained) or '-'}")
+        lines.append(f"{name:38} {r['hit@1']:6.3f} {r['hit@5']:6.3f} {r['hit@10']:6.3f} "
+                     f"{r[f'mrr@{k}']:6.3f} {r['latency_p50_ms']:7.0f}  {diff}")
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m scripts.eval_variants",
+                                     description="Compare search variants on the eval set.")
+    parser.add_argument("--set", type=Path, default=DEFAULT_SET)
+    parser.add_argument("--k", type=int, default=DEFAULT_K)
+    parser.add_argument("--cpu-only", action="store_true")
+    parser.add_argument("--rerankers", default="",
+                        help="comma-separated cross-encoder models, e.g. BAAI/bge-reranker-v2-m3")
+    parser.add_argument("--rerank-pool", type=int, default=30, help="chunks reranked per query (default 30)")
+    parser.add_argument("--output", type=Path, help="also write the full report as JSON")
+    args = parser.parse_args(argv)
+
+    if args.cpu_only:
+        force_cpu_only()
+    try:
+        queries = load_eval_set(args.set)
+    except (OSError, EvalSetError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+    from qdrant_client import QdrantClient
+    from storage.vector_db.runtime import get_embedding_provider
+
+    device = "cpu" if args.cpu_only else detect_device()
+    client = QdrantClient(url=os.environ.get("QDRANT_URL", "http://qdrant:6333"), timeout=120)
+    rerankers = [m.strip() for m in args.rerankers.split(",") if m.strip()]
+    variants = build_variants(client, rerankers, args.rerank_pool, "cpu" if device == "cpu" else "cuda")
+    report = run(queries, variants, get_embedding_provider().embed_query, args.k)
+    report.update(device=device, k=args.k, query_count=len(queries),
+                  rerank_pool=args.rerank_pool, timestamp=datetime.now().isoformat(timespec="seconds"))
+
+    print(f"{len(queries)} queries, k={args.k}, device={device}")
+    print(format_table(report, args.k))
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"report written to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
