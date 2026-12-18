@@ -195,7 +195,7 @@ Alternatives considered:
 - Verified non-vacuous: without the wiring change, 2 tests fail; with equal RRF weights, 1 fails.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 301 passed. Full suite 385 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M2: Migration command (Status: IMPLEMENTED)
+### M2: Migration command (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] Migrating a hybrid collection of 3 chunks copies identical IDs, dense vectors, sparse vectors and payloads, and leaves the source with its ColBERT vectors (SEARCH-002); covered by a test in `tests/test_migrate_dense_sparse.py` against Qdrant's in-memory client
@@ -219,7 +219,7 @@ Alternatives considered:
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 306 passed. Full suite 390 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 - Possible issue in the Docker image: the paperless-filter-or change saw `tests/test_search_eval.py` fail on a `scripts` package name clash when collected together with other unit files there. This test also imports from `scripts`; not checked in the image.
 
-### M3: Maintenance tools use the active collection (Status: IMPLEMENTED)
+### M3: Maintenance tools use the active collection (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `vector_collection_name()` returns `chunks` for `qdrant` and `qdrant-hybrid` and `chunks_dense_sparse` for `qdrant-dense-sparse`; covered by a test
@@ -233,15 +233,57 @@ Alternatives considered:
 - `tests/test_vector_store.py`: 4 tests, 3 for the mapping and 1 for the audit. The audit test uses an in-memory Qdrant with both collections, each holding one known and one orphan point; `--delete` under `qdrant-dense-sparse` removes the orphan from `chunks_dense_sparse` only. Verified non-vacuous: with the old audit module the test fails (the orphan stays in `chunks_dense_sparse`).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 310 passed. Full suite 394 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M4: Migrate and measure on the GPU machine (Status: PENDING)
+### M4: Migrate and measure on the GPU machine (Status: PARTIALLY_DONE)
 The user runs the migration on the GPU machine, switches the storage mode
 and runs the eval.
 
 **Acceptance Criteria:**
 - [ ] The migration reports the same point count for `chunks` and `chunks_dense_sparse` (manual)
-- [ ] The disk size of both collections is recorded and `chunks_dense_sparse` is at least ten times smaller (manual)
-- [ ] An eval run with `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded with quality and latency; the user judges whether the quality change is acceptable as an interim state until the reranker (manual)
-- [ ] An eval run with the GPU is recorded the same way (manual)
+- [x] The disk size of both collections is recorded and `chunks_dense_sparse` is at least ten times smaller (manual)
+- [x] An eval run with `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded with quality and latency; the user judges whether the quality change is acceptable as an interim state until the reranker (manual)
+- [x] An eval run with the GPU is recorded the same way (manual)
+
+**Implementation Details:**
+- Migration (user, 2026-12-11, GPU machine): `chunks_dense_sparse` was created and filled. The final point counts were not reported yet (first criterion open).
+- Disk size (`du` in the Qdrant container): `chunks` 111 GB, `chunks_dense_sparse` 1.2 GB, about 90 times smaller. Also present: `centroids` 79 MB, and `chunks1` 9.9 GB, a leftover of `clean_qdrant.py` (option C experiment), unused.
+- Eval with `qdrant-dense-sparse` against the hybrid reports (15 queries):
+
+  | | hybrid (ColBERT) | dense + sparse, CPU | dense + sparse, GPU |
+  |---|---|---|---|
+  | hit@1 | 0.333 | 0.267 | 0.333 |
+  | hit@5 | 0.733 | 0.467 | 0.467 |
+  | hit@10 | 0.733 | 0.600 | 0.600 |
+  | MRR@10 | 0.486 | 0.382 | 0.416 |
+  | p50 | 82 ms CPU / 70 ms GPU | 91 ms | 18 ms |
+
+  Lost from the top 10 on both devices: `example-fairphone-battery`, `example-mieterhoehung`. hit@1 differs between CPU and GPU (float32 vs float16 query embedding decides one close rank-1 race). `model_load_ms` reads 0 (follow-up).
+- The user chose to try alternatives before accepting the drop. `server/scripts/eval_variants.py` (tests in `tests/test_eval_variants.py`) runs many variants on the same query embeddings in one process: fusion weights, DBSF, pool size, dense or sparse alone, per-document dedup, and cross-encoder rerank of the fused pool with pool size, max length and int8 options. It loads cross-encoders with plain `transformers`, because `sentence_transformers` fails to import in the image (follow-up). Results on the GPU machine's CPU (14 torch threads; query embedding 76–90 ms not included in p50), against the reference `hybrid-colbert` at hit@1/5/10 0.333/0.733/0.733, MRR 0.486, 22 ms:
+
+  | Variant | hit@1 | hit@5 | hit@10 | MRR | p50 |
+  |---|---|---|---|---|---|
+  | dense + sparse RRF (current) | 0.267 | 0.467 | 0.600 | 0.383 | 10 ms |
+  | other RRF weights, pool 30/300 | 0.267–0.400 | 0.467 | 0.600 | 0.38–0.45 | 3–15 ms |
+  | DBSF | 0.200 | 0.467 | 0.533 | 0.294 | 10 ms |
+  | dense only | 0.267 | 0.600 | 0.667 | 0.374 | 7 ms |
+  | sparse only | 0.200 | 0.200 | 0.200 | 0.200 | 1 ms |
+  | current + dedup | 0.333 | 0.467 | 0.667 | 0.425 | 3 ms |
+  | dense only + dedup | 0.267 | 0.667 | 0.667 | 0.377 | 2 ms |
+  | rerank bge-reranker-v2-m3, pool 30 | 0.333 | 0.600 | 0.733 | 0.417 | 15.7 s |
+  | same, int8, 256 tokens | 0.267 | 0.667 | 0.733 | 0.423 | 7.4 s |
+  | rerank mmarco-mMiniLMv2-L12, pool 30, int8, 256 tokens | 0.133 | 0.533 | 0.733 | 0.320 | 820 ms |
+  | rerank mmarco, pool 20, int8, 256 tokens | 0.133 | 0.533 | 0.667 | 0.295 | 544 ms |
+  | rerank jina-reranker-v2-base-multilingual, pool 30 | 0.333 | 0.533 | 0.600 | 0.402 | 60 s |
+
+- Findings:
+  - No fusion setting recovers the two lost queries.
+  - The sparse vectors add noise: dense alone beats the fusion.
+  - Keeping one chunk per document recovers `mieterhoehung`.
+  - `fairphone-battery` sits at fused ranks 20–30 and comes back only with a reranker on a pool of 30.
+  - The only reranker that matches ColBERT's hit@10 within 1 s on this CPU (mmarco, int8) makes the top ranks worse (hit@1 0.133, MRR 0.320).
+  - bge-reranker-v2-m3 holds quality but takes 7–16 s.
+  - The ColBERT rerank is both the best and the fastest; its only cost is storage.
+  - With 15 queries, one query moves hit@k by 0.067.
+- Search results from the Next.js client are grouped per document (`mergeByPart`) from the 10 chunks it requests. Repeated chunks of one document therefore already shorten the visible list today, in every storage mode.
 
 ## Follow-ups
 - The server image's `torchvision` does not match its `torch` (`operator torchvision::nms does not exist`), so importing `sentence_transformers` fails: the `sentence-transformer:` embedding models and any `sentence_transformers` cross-encoder are broken in the image. Pin matching versions or drop `torchvision`.
