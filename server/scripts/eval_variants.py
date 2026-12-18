@@ -65,7 +65,7 @@ def rerank(query: str, payloads: Sequence[dict], score: Callable[[list], Sequenc
 
 
 def load_cross_encoder(name: str, device: str, batch_size: int = 16,
-                       max_length: int = 512) -> Callable[[list], list[float]]:
+                       max_length: int = 512, int8: bool = False) -> Callable[[list], list[float]]:
     """A cross-encoder scorer for (query, text) pairs, loaded with plain transformers.
 
     Not via sentence_transformers: in the server image it imports torchvision,
@@ -79,6 +79,9 @@ def load_cross_encoder(name: str, device: str, batch_size: int = 16,
     model = model.to(device).eval()
     if device != "cpu":
         model = model.half()
+    elif int8:
+        # Dynamic int8 quantization of the linear layers: CPU only.
+        model = torch.ao.quantization.quantize_dynamic(model, {torch.nn.Linear}, dtype=torch.qint8)
 
     def score(pairs: list) -> list[float]:
         scores: list[float] = []
@@ -137,6 +140,7 @@ def _qdrant_variants(client) -> dict[str, Callable[..., Search]]:
         "ds-rrf-equal": fused(DENSE_SPARSE, models.FusionQuery(fusion=models.Fusion.RRF)),
         "ds-rrf-s0.2-d0.8": fused(DENSE_SPARSE, rrf(0.2, 0.8)),
         "ds-rrf-s0.5-d0.3": fused(DENSE_SPARSE, rrf(0.5, 0.3)),
+        "ds-rrf-s0.1-d0.9": fused(DENSE_SPARSE, rrf(0.1, 0.9)),
         "ds-dbsf": fused(DENSE_SPARSE, models.FusionQuery(fusion=models.Fusion.DBSF)),
         "ds-rrf-current-pool30": fused(DENSE_SPARSE, rrf(0.3, 0.5), pool=30),
         "ds-rrf-current-pool300": fused(DENSE_SPARSE, rrf(0.3, 0.5), pool=300),
@@ -145,21 +149,23 @@ def _qdrant_variants(client) -> dict[str, Callable[..., Search]]:
     }
 
 
-def build_variants(client, rerankers: Sequence[str], rerank_pool: int, device: str) -> dict[str, Search]:
+def build_variants(client, rerankers: Sequence[str], rerank_pools: Sequence[int], device: str,
+                   max_length: int = 512, int8: bool = False) -> dict[str, Search]:
     base = _qdrant_variants(client)
     variants: dict[str, Search] = dict(base)
-    for name in ("hybrid-colbert", "ds-rrf-s0.3-d0.5 (current)", "ds-dbsf"):
+    for name in ("hybrid-colbert", "ds-rrf-s0.3-d0.5 (current)", "ds-rrf-s0.1-d0.9", "ds-dense-only", "ds-dbsf"):
         variants[f"{name}+dedup"] = lambda emb, q, k, s=base[name]: dedupe_by_document(s(emb, q, 5 * k))[:k]
     if rerankers:
         current = base["ds-rrf-s0.3-d0.5 (current)"]
+        suffix = f"-len{max_length}" + ("-int8" if int8 and device == "cpu" else "")
         for model_name in rerankers:
             print(f"loading reranker {model_name} ...", file=sys.stderr)
-            score = load_cross_encoder(model_name, device)
+            score = load_cross_encoder(model_name, device, max_length=max_length, int8=int8)
             short = model_name.split("/")[-1]
-            variants[f"ds+rerank:{short}"] = (
-                lambda emb, q, k, sc=score: rerank(q, current(emb, q, rerank_pool), sc)[:k])
-            variants[f"ds+rerank:{short}+dedup"] = (
-                lambda emb, q, k, sc=score: dedupe_by_document(rerank(q, current(emb, q, rerank_pool), sc))[:k])
+            for pool in rerank_pools:
+                variants[f"ds+rerank:{short}@{pool}{suffix}+dedup"] = (
+                    lambda emb, q, k, sc=score, n=pool:
+                        dedupe_by_document(rerank(q, current(emb, q, n), sc))[:k])
     return variants
 
 
@@ -209,7 +215,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--cpu-only", action="store_true")
     parser.add_argument("--rerankers", default="",
                         help="comma-separated cross-encoder models, e.g. BAAI/bge-reranker-v2-m3")
-    parser.add_argument("--rerank-pool", type=int, default=30, help="chunks reranked per query (default 30)")
+    parser.add_argument("--rerank-pools", default="30",
+                        help="comma-separated pool sizes to rerank, one variant each (default 30)")
+    parser.add_argument("--rerank-max-length", type=int, default=512,
+                        help="max tokens per (query, chunk) pair for the reranker (default 512)")
+    parser.add_argument("--int8", action="store_true",
+                        help="quantize rerankers to int8 (CPU only)")
+    parser.add_argument("--only", default="",
+                        help="comma-separated substrings; run only variants whose name contains one")
     parser.add_argument("--output", type=Path, help="also write the full report as JSON")
     args = parser.parse_args(argv)
 
@@ -227,12 +240,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     device = "cpu" if args.cpu_only else detect_device()
     client = QdrantClient(url=os.environ.get("QDRANT_URL", "http://qdrant:6333"), timeout=120)
     rerankers = [m.strip() for m in args.rerankers.split(",") if m.strip()]
-    variants = build_variants(client, rerankers, args.rerank_pool, "cpu" if device == "cpu" else "cuda")
+    pools = [int(p) for p in args.rerank_pools.split(",") if p.strip()]
+    variants = build_variants(client, rerankers, pools, "cpu" if device == "cpu" else "cuda",
+                              max_length=args.rerank_max_length, int8=args.int8)
+    only = [o.strip() for o in args.only.split(",") if o.strip()]
+    if only:
+        variants = {n: v for n, v in variants.items() if n == "hybrid-colbert" or any(o in n for o in only)}
     report = run(queries, variants, get_embedding_provider().embed_query, args.k)
     report.update(device=device, k=args.k, query_count=len(queries),
-                  rerank_pool=args.rerank_pool, timestamp=datetime.now().isoformat(timespec="seconds"))
+                  rerank_pools=pools, timestamp=datetime.now().isoformat(timespec="seconds"))
 
-    print(f"{len(queries)} queries, k={args.k}, device={device}")
+    import torch
+    print(f"{len(queries)} queries, k={args.k}, device={device}, torch threads={torch.get_num_threads()}")
     print(format_table(report, args.k))
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

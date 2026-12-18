@@ -75,7 +75,7 @@ def test_every_variant_runs_and_finds_the_expected_chunk(client):
         i = by_text.get(text, 1)
         return EmbeddingOutput(dense=_dense(i), sparse={i: 1.0}, colbert_vec=[_dense(i)])
 
-    variants = build_variants(client, rerankers=[], rerank_pool=30, device="cpu")
+    variants = build_variants(client, rerankers=[], rerank_pools=[30], device="cpu")
     report = run(queries, variants, embed, k=3)
 
     assert "hybrid-colbert" in report["variants"]
