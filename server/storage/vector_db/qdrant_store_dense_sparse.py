@@ -22,6 +22,8 @@ COLLECTION = "chunks_dense_sparse"
 VECTOR_SIZE = 1024  # BGE-M3 dense
 DENSE_WEIGHT = 0.5
 SPARSE_WEIGHT = 0.3
+DENSE_SEARCH_PARAMS = models.SearchParams(
+    exact=True, quantization=models.QuantizationSearchParams(ignore=True))
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +146,10 @@ class QdrantVectorStoreDenseSparse(VectorStore):
                     query=list(query_embedding.dense),
                     using="dense",
                     limit=prefetch_limit,
+                    # Exact search over the full-precision vectors: results do
+                    # not depend on how the HNSW index was built, and at
+                    # ~100k chunks it costs a few ms (SEARCH-001).
+                    params=DENSE_SEARCH_PARAMS,
                 ),
             ],
             # Weights follow the prefetch order: sparse, dense.

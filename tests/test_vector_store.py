@@ -304,6 +304,23 @@ class TestDenseSparseStore:
         ranked = [chunk.id for chunk, _ in ds_store.search(query, top_k=2, dense_weight=0.3, sparse_weight=0.5)]
         assert ranked == [b.id, a.id]
 
+    def test_dense_search_is_exact(self, ds_store):
+        # The in-memory client always searches exactly, so check the request:
+        # the dense prefetch must bypass the HNSW index and the int8 copies.
+        a, b, query = self._two_chunks(ds_store)
+        real = ds_store.client.query_points
+        calls = []
+
+        def spy(*args, **kwargs):
+            calls.append(kwargs)
+            return real(*args, **kwargs)
+
+        ds_store.client.query_points = spy
+        ds_store.search(query, top_k=2)
+        (dense,) = [p for p in calls[0]["prefetch"] if p.using == "dense"]
+        assert dense.params.exact is True
+        assert dense.params.quantization.ignore is True
+
     def test_search_without_sparse_weights_raises(self, ds_store):
         ds_store.add(_make_chunk(0), _bge(_basis(1.0), {3: 0.2}))
         with pytest.raises(ValueError, match="Sparse"):

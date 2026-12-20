@@ -84,6 +84,9 @@ per-token (ColBERT) vectors. A search runs a dense and a sparse nearest-
 neighbour search over a pool of `max(3 × top_k, 100)` chunks each. It fuses
 both result lists by weighted reciprocal rank fusion (dense weight 0.5,
 sparse weight 0.3) and returns the best `top_k` chunks of the fused list.
+The dense search is exact: it compares the query with every stored dense
+vector at full precision, so its results do not depend on how the
+approximate index was built (added 2026-12-20, M5).
 
 **Rationale:** per-token vectors made up nearly all of the storage; see
 NO-TICKET.vector-storage-size.
@@ -320,6 +323,7 @@ and runs the eval.
 - [x] A search keeps only the best-ranked chunk of each document part and returns up to `top_k` of them, in rank order (SEARCH-004); covered by a test in `tests/test_search_dedup.py`
 - [x] The store is asked for a pool of `5 × top_k` chunks (SEARCH-004); covered by a test
 - [x] A pool with fewer document parts than `top_k` returns fewer results (SEARCH-004); covered by a test
+- [x] The dense search of `qdrant-dense-sparse` is exact and ignores the int8 copies (SEARCH-001); covered by a test in `tests/test_vector_store.py`
 - [ ] An eval run with `qdrant-dense-sparse` and `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded; hit@10 is at least 0.667, as in the variant experiment (manual)
 
 **Implementation Details:**
@@ -327,6 +331,20 @@ and runs the eval.
 - `tests/test_search_dedup.py` (3 tests, added to the unit list of `run_tests.sh`) runs `_run_vector_search` with a fake store. Verified non-vacuous: without the route change all 3 fail.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 316 passed. Full suite 400 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 - Eval on the GPU machine's CPU (user, 2026-12-20, commit `2ed9096`, report `20261220-105109-cpu.json`, right after re-running the migration), against the ColBERT report `20261209-151806-cpu.json`: hit@1 0.333 (±0), hit@5 0.467 (−0.267), hit@10 0.600 (−0.133), MRR@10 0.415 (−0.071), p50 92 ms. de hit@10 0.857, en 0.286. Lost from the top 10: `example-fairphone-battery`, `example-offer-stairs`. `mieterhoehung` is back, but `offer-stairs`, found in every earlier dense-sparse run, is now missing, so hit@10 stays below the 0.667 of the experiment (criterion open). Suspected cause: the re-run migration rewrote all points and the approximate HNSW search returns slightly different neighbours; to be checked by re-running `scripts.eval_variants --only "(current)"` on the same index.
+- `scripts.eval_variants` on the same index (user, 2026-12-20, commit `2ed9096`) gave identical numbers for `current+dedup` (0.333 / 0.467 / 0.600 / 0.415), so the route matches the experiment, and the index is the cause: `offer-stairs` dropped out without dedup too (hit@10 0.533). A second run (commit `cf54f05`) with two new variants that bypass the approximate dense search:
+
+  | Variant | hit@1 | hit@5 | hit@10 | MRR | p50 |
+  |---|---|---|---|---|---|
+  | current | 0.400 | 0.467 | 0.533 | 0.441 | 10 ms |
+  | current exact | 0.400 | 0.467 | 0.600 | 0.449 | 12 ms |
+  | current, `hnsw_ef` 512 | 0.333 | 0.467 | 0.600 | 0.416 | 12 ms |
+  | current + dedup | 0.400 | 0.467 | 0.600 | 0.449 | 11 ms |
+  | current exact + dedup | 0.333 | 0.467 | 0.667 | 0.423 | 11 ms |
+  | current, `hnsw_ef` 512 + dedup | 0.333 | 0.467 | 0.667 | 0.424 | 6 ms |
+
+  Both recover `offer-stairs`. hit@1 of `current` changed between two runs on the same data (0.267 → 0.400), so the approximate search is not even stable between runs, probably because Qdrant was still optimizing segments after the re-migration.
+- Chosen: exact dense search (`DENSE_SEARCH_PARAMS` in `qdrant_store_dense_sparse.py`: `exact=True`, quantization ignored). Same quality as `hnsw_ef` 512, about the same latency at 85k chunks, and evals become reproducible. Its cost grows linearly with the number of chunks (a full scan of 85k × 1024 floats per query); `hnsw_ef` is the fallback if the collection grows by an order of magnitude. Sparse search in Qdrant is always exact.
+- `tests/test_vector_store.py`: a test checks that the dense prefetch is sent with `exact=True` and quantization ignored (the in-memory client searches exactly anyway, so the request is checked). Verified non-vacuous: fails without the store change. `run_tests.sh unit` 317 passed.
 
 ## Follow-ups
 - The server image's `torchvision` does not match its `torch` (`operator torchvision::nms does not exist`), so importing `sentence_transformers` fails: the `sentence-transformer:` embedding models and any `sentence_transformers` cross-encoder are broken in the image. Pin matching versions or drop `torchvision`.
