@@ -4,7 +4,7 @@ title: Three-tier split between server and GPU machine
 status: accepted
 supersedes: []
 superseded_by:
-yields: [NO-TICKET.embedding-leases]
+yields: [NO-TICKET.embedding-leases, NO-TICKET.gpu-embedding-worker]
 created: 2026-12-06
 decided: 2026-12-06
 ---

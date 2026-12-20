@@ -1,0 +1,257 @@
+---
+ticket: NO-TICKET
+title: GPU embedding worker
+status: approved
+scope: python
+decision: NO-TICKET.three-tier-split
+affects: [develop/specs/embedding-worker.md, develop/specs/embedding-queue.md]
+supersedes: []
+created: 2026-12-20
+---
+
+# GPU embedding worker
+
+## Motivation
+NO-TICKET.three-tier-split chose a worker on the occasionally running GPU
+machine that pulls leased batches from the server, chunks and embeds them,
+and sends chunks and vectors back. NO-TICKET.embedding-leases built the
+server side (QUEUE-001 to QUEUE-006). This change builds the worker: the
+second of the decision's four changes. Once it exists, the server can stop
+embedding documents itself (NO-TICKET.cpu-query-server).
+
+One gap in the protocol shows up here: the BGE-M3 provider always returns
+per-token (ColBERT) vectors. In the default storage mode `qdrant-dense-sparse`
+the server does not store them, and in JSON they are several megabytes per
+chunk. The worker must therefore know which vectors the server needs.
+
+## Scope
+In scope:
+- A worker that, while running, claims batches, chunks and embeds each part
+  with the configured chunker and model, and submits each part's result.
+- Claims name the vectors the server's storage mode needs; the worker sends
+  only those.
+- Waiting when the queue is empty, retrying while the server is unreachable,
+  and backing off when the server refuses its model or chunker.
+- A container image and its own Compose file for the GPU machine, configured
+  by environment variables only.
+
+Out of scope:
+- Stopping the server's own indexing loop and its GPU requirement
+  (NO-TICKET.cpu-query-server). Until then the loop and the worker share the
+  queue; leases keep them from embedding a part twice.
+- Showing waiting parts in clients (NO-TICKET.pending-embedding-status).
+- Embedding several chunks per model call (ROADMAP *Later*: "Batch chunks per
+  embedding call at indexing time").
+- Skipping the computation of per-token vectors in the provider; they are
+  computed and dropped when not needed.
+- Several workers at once, Wake-on-LAN, a CPU fallback (decision: WON'T and
+  COULDs).
+
+## Delta
+
+### develop/specs/embedding-queue.md
+
+#### ADDED
+
+##### QUEUE-007: Claims name the vectors the server needs
+Every successful claim response also names the vectors each chunk of a
+result must carry in the server's storage mode: the dense size, and whether
+sparse and per-token vectors are needed. It is the same rule the server
+applies when it checks results (QUEUE-005), and it is part of the response
+even when no part is handed out:
+
+```
+→ 200 {"parts": [...],
+       "vectors": {"dense": 1024, "sparse": true, "colbert": false}}
+```
+**Rationale:** a worker needs no copy of the server's storage configuration,
+and does not send per-token vectors the server would discard.
+
+**Scenarios:**
+- Given the storage mode `qdrant-dense-sparse`
+  When a claim succeeds
+  Then the response names `{"dense": 1024, "sparse": true, "colbert": false}`.
+- Given the storage mode `qdrant-hybrid`
+  When a claim succeeds with no part to hand out
+  Then the response has no parts and names `"colbert": true`.
+
+### develop/specs/embedding-worker.md (NEW SPEC)
+
+#### Purpose
+How the embedding worker on the GPU machine drains the server's queue of
+parts waiting for chunking and embedding, using the protocol of
+`develop/specs/embedding-queue.md`.
+
+#### ADDED
+
+##### WORKER-001: The worker drains the queue while it runs
+While it runs, the worker claims batches of parts (`limit`, default 16, and
+`lease_seconds`, default 600), chunks each part with its configured chunker,
+embeds each chunk with its configured model, and submits the result of each
+part as soon as that part is embedded. When a claim returns no parts it
+waits (default 30 seconds) and claims again. It runs until it is stopped.
+**Rationale:** switching the GPU machine on is all it takes to index the
+backlog; a part is stored as soon as it is ready, so stopping the worker
+mid-batch loses at most the part in progress, which returns to the queue
+when its lease expires (QUEUE-002).
+
+**Scenarios:**
+- Given a running run with pending parts P1, P2 and P3, and a worker with batch size 2
+  When the worker runs until the queue is empty
+  Then all three parts are stored and leave the queue, and the worker keeps polling.
+- Given a batch of P1 and P2 claimed by the worker
+  When the worker is stopped after submitting P1
+  Then P1 is stored and P2 stays leased until its lease expires.
+
+##### WORKER-002: Worker results equal in-process indexing
+For the same part, chunker and model, the worker produces the same chunks as
+the server's own indexing: the same chunk IDs, texts, indexes and locators,
+and the same vectors. It sends only the vectors the claim response names
+(QUEUE-007).
+**Rationale:** search must not depend on which of the two embedded a part,
+and a part re-embedded by the other one replaces its chunks exactly.
+
+**Scenarios:**
+- Given part P and the `simple` chunker
+  When the worker embeds P and the server ingests P in-process
+  Then both store the same chunk IDs, texts and dense vectors.
+- Given a claim response naming `"colbert": false`
+  When the worker submits a part embedded with BGE-M3
+  Then its chunks carry no per-token vectors.
+
+##### WORKER-003: The worker survives an unavailable or refusing server
+- While the server is unreachable or answers with a server error, the worker
+  waits and retries, with waits growing up to 5 minutes; it does not exit.
+- When the server refuses its model or chunker (409), the worker logs its own
+  and the server's model and chunker, claims nothing for 5 minutes and then
+  tries again.
+- When chunking or embedding a part fails, the worker logs the error, does
+  not submit that part and continues with the next one; the part returns to
+  the queue when its lease expires and is eventually marked failed
+  (QUEUE-002).
+- Parts the server refuses are logged with their reason.
+
+**Rationale:** the GPU machine is switched on and off independently of the
+server; the worker must never need a manual restart, and one bad part must
+not block the backlog.
+
+**Scenarios:**
+- Given the server is unreachable
+  When the worker claims
+  Then it logs the failure and retries later without exiting.
+- Given the server uses chunker `semantic` 1.0 and the worker `simple` 1.0
+  When the worker claims
+  Then it logs both chunkers and claims again only after 5 minutes.
+- Given a batch of P1 and P2 where embedding P1 raises an error
+  When the worker processes the batch
+  Then P2 is submitted and P1 is not.
+
+##### WORKER-004: The worker holds no state
+The worker is configured by environment variables only: the server's URL and
+API key, the embedding model, the chunker, whether to use CUDA, the batch
+size, the lease length and the polling interval. Besides the downloaded model
+files it stores nothing, and it never accesses the server's databases.
+**Rationale:** the GPU machine can be reinstalled or switched off at any time
+without losing anything (decision: stateless SHOULD).
+
+**Scenarios:**
+- Given a worker container that is removed and created again with the same configuration
+  When it starts
+  Then it resumes draining the queue without any other setup.
+
+## Design
+Follows NO-TICKET.three-tier-split ("Resulting changes":
+gpu-embedding-worker).
+
+- **Server (QUEUE-007)**: the claim route adds `vector_requirements()`
+  (already used by the results route) to its response. The 409 and 422
+  responses stay unchanged.
+- **Code**: a package `server/worker/` next to `server/pipeline/`, so the
+  worker reuses `wiring.build_chunker()` and `build_embedding_provider()`,
+  and with them the exact chunkers and providers of in-process ingestion
+  (WORKER-002). Entry point `python -m worker`.
+  - `worker/config.py`: `LOSEME_API_URL`, `LOSEME_API_KEY` (the client's
+    variable names), the existing `LOSEME_EMBEDDING_MODEL`, `LOSEME_CHUNKER`,
+    `LOSEME_USE_CUDA`, plus `LOSEME_WORKER_BATCH_SIZE` (16),
+    `LOSEME_WORKER_LEASE_SECONDS` (600), `LOSEME_WORKER_POLL_SECONDS` (30).
+  - `worker/client.py`: the two calls of QUEUE-006 over `httpx` (already a
+    server dependency), with the `X-API-Key` header. The client takes an
+    `httpx.Client`, so tests can pass FastAPI's test client of the real app.
+  - `worker/loop.py`: `run_once()` claims one batch and processes it; `run()`
+    repeats it with the waits of WORKER-001 and WORKER-003. Sleeping goes
+    through an injectable function so tests need no real waits.
+  - Per part: build a `DocumentPart` from the claimed fields, `chunk()`, one
+    `embed_document()` per chunk (as ingestion does), drop the vectors the
+    claim did not ask for, convert numpy arrays to lists, submit.
+  - The model name and the chunker name and version sent with each request
+    are `LOSEME_EMBEDDING_MODEL` and the built chunker's `name` and `version`,
+    as the server computes its own (`server_identity()`).
+- **Image**: `server/Dockerfile.worker`, the server's base and dependency
+  layers (CUDA build of torch, `FlagEmbedding`), but only `core`,
+  `pipeline/`, `wiring.py` and `worker/` copied; no API, storage or preview
+  code. `wiring.py` imports its chunkers, providers and stores only inside
+  the functions, so it works without the storage code.
+- **Compose**: `docker-compose.worker.yml` with one service `worker`
+  (`runtime: nvidia`, GPU reservation, `hf_cache` volume for the model files,
+  `restart: unless-stopped`, `env_file: .env.worker`), and a committed
+  `.env.worker.example`. README gets a section "GPU embedding worker".
+- Until NO-TICKET.cpu-query-server, a scan also starts the server's own
+  loop, so both embed parts of the same run. Each logs what it embedded,
+  which is how the manual check tells them apart.
+
+Alternatives considered:
+- The worker copies the server's storage mode (`LOSEME_VECTOR_STORAGE`) to
+  decide what to send: a second place to keep in sync; a mismatch would
+  either waste bandwidth or have every part refused.
+- One results request per batch: smaller overhead, but stopping the worker
+  loses the whole batch until the lease expires, and requests grow with the
+  batch.
+- Reusing the server image with another command: simplest, but ships the
+  whole API and storage code to the GPU machine; the slim image is a few
+  `COPY` lines more.
+- A separate top-level `worker/` project with its own copy of the chunkers:
+  two copies would drift and break WORKER-002.
+
+## Milestones
+
+### M1: Claims name the needed vectors (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] A successful claim names the dense size and whether sparse and per-token vectors are needed, also when no part is handed out, for `qdrant-dense-sparse` and `qdrant-hybrid` (QUEUE-007); covered by tests in `tests/test_embedding_leases.py`
+
+### M2: Worker loop (Status: PENDING)
+The worker as a library and `python -m worker`, tested against the real app
+through FastAPI's test client, with the dummy embedding provider and the
+`simple` chunker.
+
+**Acceptance Criteria:**
+- [ ] Against the real app, the worker drains a run with three pending parts in batches of 2: all parts are stored, leave the queue, and the run completes once its discovery has stopped (WORKER-001); covered by a test in `tests/test_embedding_worker.py`
+- [ ] A part embedded by the worker and the same part ingested in-process store the same chunk IDs, texts, indexes, locators and dense vectors (WORKER-002); covered by a test
+- [ ] With a claim response naming `"colbert": false`, submitted chunks carry no per-token vectors even if the provider returns them (WORKER-002); covered by a test
+- [ ] A part is submitted before the next part of the batch is chunked, so stopping after the first part leaves the second leased and the first stored (WORKER-001); covered by a test
+- [ ] Unreachable server and server errors lead to growing waits up to 5 minutes without exiting; a 409 logs both identities and waits 5 minutes; a part whose embedding fails is not submitted while the next one is; refused parts are logged with their reason (WORKER-003); covered by tests with a fake transport and a recorded sleep
+- [ ] The worker reads its configuration from the environment variables of the Design, with the stated defaults (WORKER-004); covered by a test
+
+### M3: Worker image and Compose file (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] `docker compose -f docker-compose.worker.yml config` succeeds with `.env.worker.example` copied to `.env.worker` (WORKER-004); command output
+- [ ] The worker image contains no `api/`, `storage/` or `preview/` code, and `python -m worker --help` (or a start without a reachable server) runs in it without import errors (WORKER-004); checked by `docker build` and `docker run` on the GPU machine (manual)
+- [ ] README has a section "GPU embedding worker" with setup and configuration (WORKER-004); checked by reading it
+
+### M4: The worker indexes on the GPU machine (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] With the worker running on the GPU machine, a forced rescan of a small source completes, the worker's log shows parts it submitted, and those documents are found by search (WORKER-001, WORKER-002) (manual)
+- [ ] Stopping the worker container during a rescan and starting it again loses no part: the run completes and its indexed count equals its discovered count (WORKER-001, WORKER-004) (manual)
+- [ ] A worker started with a different chunker than the server logs both chunkers and keeps running without claiming (WORKER-003) (manual)
+
+## Follow-ups
+
+## Open questions
+- Defaults: batch size 16, lease 600 s, polling every 30 s, waits up to
+  5 minutes. Fine?
+- One result request per part (chosen) instead of per batch: fine?
+- Until NO-TICKET.cpu-query-server, the server's own loop and the worker share
+  every run. Acceptable for this change, or should the worker change already
+  let the server's loop be switched off by a setting?
