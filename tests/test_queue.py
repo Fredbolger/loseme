@@ -83,6 +83,7 @@ class TestQueueRaceCondition:
         import storage.metadata_db.document_parts_queue as queue_module
         original_execute = queue_module.execute
         original_fetch_one = queue_module.fetch_one
+        original_fetch_all = queue_module.fetch_all
         
         def test_execute(query, params=()):
             cur = db_conn.execute(query, params)
@@ -152,6 +153,7 @@ class TestQueueRaceCondition:
             # Restore original functions
             queue_module.execute = original_execute
             queue_module.fetch_one = original_fetch_one
+            queue_module.fetch_all = original_fetch_all
 
     
     def test_get_next_document_part_returns_same_row_twice(self, db_conn):
@@ -170,6 +172,7 @@ class TestQueueRaceCondition:
         import storage.metadata_db.document_parts_queue as queue_module
         original_execute = queue_module.execute
         original_fetch_one = queue_module.fetch_one
+        original_fetch_all = queue_module.fetch_all
         
         def test_execute(query, params=()):
             cur = db_conn.execute(query, params)
@@ -221,6 +224,7 @@ class TestQueueRaceCondition:
         finally:
             queue_module.execute = original_execute
             queue_module.fetch_one = original_fetch_one
+            queue_module.fetch_all = original_fetch_all
 
 
 # =============================================================================

@@ -44,6 +44,7 @@ UNIT_FILES="
   tests/test_docker_path_translation.py
   tests/test_search_eval.py
   tests/test_search_dedup.py
+  tests/test_embedding_leases.py
   tests/test_paperless_filters.py
 "
 

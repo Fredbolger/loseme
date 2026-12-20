@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Leased embedding queue with claim and results API
-status: approved
+status: in-progress
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md]
@@ -258,16 +258,49 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Leases in the queue (Status: PENDING)
+### M1: Leases in the queue (Status: IMPLEMENTED)
 Schema, atomic claim, expiry and the failed state; the in-process loop and
 run completion use them. No new routes yet.
 
 **Acceptance Criteria:**
-- [ ] Two consecutive claims of one pending part return it once, and two concurrent claims return it to exactly one claimant (QUEUE-001); the T1.3 tests in `tests/test_queue.py` pass, plus new tests in `tests/test_embedding_leases.py`
-- [ ] A claim hands out the oldest pending parts first, at most `limit`, and none of runs that are asked to stop (QUEUE-001); covered by a test
-- [ ] A part whose lease expired is handed out again with a new token; after three expired leases it is marked failed and not handed out (QUEUE-002); covered by tests with a controllable clock
-- [ ] A run with discovery stopped and one leased part stays running; it completes once that part is processed, and a run without queued parts completes when discovery stops (RUNS-002); covered by tests
-- [ ] Migration 014 adds the new columns to an existing metadata database with queued rows, which become pending; covered by a test
+- [x] Two consecutive claims of one pending part return it once, and two concurrent claims return it to exactly one claimant (QUEUE-001); the T1.3 tests in `tests/test_queue.py` pass, plus new tests in `tests/test_embedding_leases.py`
+- [x] A claim hands out the oldest pending parts first, at most `limit`, and none of runs that are asked to stop (QUEUE-001); covered by a test
+- [x] A part whose lease expired is handed out again with a new token; after three expired leases it is marked failed and not handed out (QUEUE-002); covered by tests with a controllable clock
+- [x] A run with discovery stopped and one leased part stays running; it completes once that part is processed, and a run without queued parts completes when discovery stops (RUNS-002); covered by tests
+- [x] Migration 014 adds the new columns to an existing metadata database with queued rows, which become pending; covered by a test
+
+**Implementation Details:**
+- `server/storage/metadata_db/migrations/014_queue_leases.py`: `state`, `lease_token`, `lease_expires_at`, `lease_count` on the queue (index on `state, created_at`), `force_reprocess` on runs (used from M2). Idempotent.
+- `server/storage/metadata_db/document_parts_queue.py`:
+  - `claim_document_parts(limit, lease_seconds, now=None)`: the claim for workers, limited to runs with status `running` and no stop request.
+  - `get_next_document_part_from_queue(run_id, ...)`: the loop's claim of one part of its run, with a 600 s lease.
+  - `count_open_parts(run_id)` counts pending and leased parts.
+  - `remove_document_part_from_queue` takes an optional lease token and then deletes only the row still holding it.
+  - Deviation from the Design: each claim is a single `UPDATE … WHERE id IN (SELECT … LIMIT n) RETURNING *` instead of a `BEGIN IMMEDIATE` transaction. SQLite runs one statement under its write lock, so it is just as atomic, and it works through the module's `fetch_all` helper. Each row gets its own token from `randomblob(16)`.
+  - Exhausted leases are marked failed lazily, at the start of each claim. Timestamps are UTC strings in one fixed format, so they compare as text.
+  - The `claim` holder name from the Design was not needed: the token identifies the lease.
+- `server/api/app/run_completion.py` (new): `cleanup_run`, moved from `routes/runs.py` without changes, plus `run_is_done` and `complete_run_if_done`. The module has no model imports, so the results route (M3) can use it, and tests need no models.
+- `routes/runs.py`:
+  - `POST /runs/discovering_stopped/{run_id}` now calls `complete_run_if_done`.
+  - The loop completes the run only when `run_is_done`. It waits 1 s per round while parts are leased elsewhere, and stops if the run was completed by someone else.
+  - The loop removes a processed part only while it still holds the part's lease.
+- Tests:
+  - `tests/test_embedding_leases.py`, 13 tests in the unit list:
+    - claim order, limit and distinct tokens;
+    - 8 concurrent claims against one part, each with its own connection;
+    - stopped and not-running runs are skipped;
+    - the loop's claim skips parts leased elsewhere;
+    - expiry and the failed state, with an explicit clock;
+    - run completion, including the loop waiting for a worker-held part (with `time.sleep` patched);
+    - migration 014 on an old schema.
+
+    Verified non-vacuous: without the queue and loop changes, 11 of the 13 fail. The other two pass anyway: the migration test, because the migration file stayed, and "pending parts keep the run open".
+  - `tests/test_queue.py`: the two T1.3 tests now pass. Their test hygiene was fixed:
+    - they restore the patched `fetch_all` too;
+    - the shared in-memory fixture in `tests/conftest.py` allows use from the test's threads (`check_same_thread=False`) and has the new columns.
+
+    The T1.4 and T1.5 tests still fail on purpose; they are out of scope.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 330 passed. Full suite 416 passed, 17 failed, 1 collection error. Before this change there were 19 failures; the two fewer are the T1.3 tests, and the other failures are the same as before.
 
 ### M2: Claim API (Status: PENDING)
 

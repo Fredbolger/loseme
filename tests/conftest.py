@@ -31,7 +31,8 @@ def db_conn() -> Generator[sqlite3.Connection, None, None]:
     Provide a fresh in-memory SQLite connection with the full schema applied.
     Each test gets its own isolated database.
     """
-    conn = sqlite3.connect(":memory:")
+    # check_same_thread=False: the T1.3 regression test claims from two threads.
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
 
@@ -58,7 +59,8 @@ def db_conn() -> Generator[sqlite3.Connection, None, None]:
             indexed_document_count INTEGER NOT NULL DEFAULT 0,
             stop_requested INTEGER NOT NULL DEFAULT 0,
             is_discovering INTEGER NOT NULL DEFAULT 1,
-            is_indexing INTEGER NOT NULL DEFAULT 0
+            is_indexing INTEGER NOT NULL DEFAULT 0,
+            force_reprocess INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS document_parts (
@@ -100,7 +102,11 @@ def db_conn() -> Generator[sqlite3.Connection, None, None]:
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             text TEXT,
-            scope_json TEXT
+            scope_json TEXT,
+            state TEXT NOT NULL DEFAULT 'pending',
+            lease_token TEXT,
+            lease_expires_at TEXT,
+            lease_count INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS monitored_sources (
