@@ -157,5 +157,28 @@ against this contract.
   When a result for P with token T sends chunk D1 with an 8-value dense vector and the sparse vector `{"17": 0.4}`
   Then the response is `{"accepted": [], "refused": [{"document_part_id": "P", "reason": "chunk D1: dense size 8, expected 1024"}]}`.
 
+### QUEUE-007: Claims name the vectors the server needs
+Every successful claim response also names the vectors each chunk of a
+result must carry in the server's storage mode: the dense size, and whether
+sparse and per-token vectors are needed. It is the same rule the server
+applies when it checks results (QUEUE-005), and it is part of the response
+even when no part is handed out:
+
+```
+→ 200 {"parts": [...],
+       "vectors": {"dense": 1024, "sparse": true, "colbert": false}}
+```
+**Rationale:** a worker needs no copy of the server's storage configuration,
+and does not send per-token vectors the server would discard.
+
+**Scenarios:**
+- Given the storage mode `qdrant-dense-sparse`
+  When a claim succeeds
+  Then the response names `{"dense": 1024, "sparse": true, "colbert": false}`.
+- Given the storage mode `qdrant-hybrid`
+  When a claim succeeds with no part to hand out
+  Then the response has no parts and names `"colbert": true`.
+
 ## History
 - NO-TICKET.embedding-leases: Leased embedding queue with claim and results API (QUEUE-001, QUEUE-002, QUEUE-003, QUEUE-004, QUEUE-005; QUEUE-006 promoted from its Design and Implementation Details at sync)
+- NO-TICKET.gpu-embedding-worker: GPU embedding worker (QUEUE-007)

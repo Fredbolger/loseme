@@ -56,10 +56,11 @@ embeds only queries and holds new documents; a GPU machine that is switched
 on occasionally embeds the backlog in bulk. Decided in
 NO-TICKET.three-tier-split (option A: the GPU worker pulls leased batches
 over the server API); the storage side is done (NO-TICKET.vector-storage-size,
-dense + sparse only). Its first change is done
-(NO-TICKET.embedding-leases: leased queue, `POST /embedding/claim` and
-`/embedding/results`). Next: `refine` the remaining three, in order
-gpu-embedding-worker → cpu-query-server → pending-embedding-status.
+dense + sparse only). Its first two changes are done:
+NO-TICKET.embedding-leases (leased queue, `POST /embedding/claim` and
+`/embedding/results`) and NO-TICKET.gpu-embedding-worker (worker container,
+`docker-compose.worker.yml`). Next: `refine` the remaining two, in order
+cpu-query-server → pending-embedding-status.
 Source: Ben, 2026-12-06 (`develop/VISION.md`)
 
 ### Correctness bugs in queue, runs and rescan

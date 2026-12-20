@@ -1,12 +1,13 @@
 ---
 ticket: NO-TICKET
 title: GPU embedding worker
-status: implemented
+status: archived
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-worker.md, develop/specs/embedding-queue.md]
 supersedes: []
 created: 2026-12-20
+archived: 2026-12-20
 ---
 
 # GPU embedding worker
