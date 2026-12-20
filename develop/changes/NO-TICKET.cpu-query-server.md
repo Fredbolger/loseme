@@ -321,7 +321,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Skip unchanged parts when queued (Status: IMPLEMENTED)
+### M1: Skip unchanged parts when queued (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] Through `POST /queue/add`, an unchanged part of a non-forced run does not enter the queue and raises the discovered and indexed counts; a changed part, or any part of a forced run, enters the queue (QUEUE-004); covered by tests
@@ -355,7 +355,7 @@ Alternatives considered:
   - the skip at claim time (3).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 375 passed. Full suite 461 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M2: The server no longer embeds documents (Status: PENDING)
+### M2: The server no longer embeds documents (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] Starting a run with two changed parts and stopping its discovery leaves the run running, both parts pending and the vector store empty; no background task is started (RUNS-003, RUNS-002); covered by tests

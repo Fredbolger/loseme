@@ -63,6 +63,17 @@ NO-TICKET.embedding-leases (leased queue, `POST /embedding/claim` and
 cpu-query-server → pending-embedding-status.
 Source: Ben, 2026-12-06 (`develop/VISION.md`)
 
+### Versioning across server, worker and clients
+Only the root `VERSION` is maintained; the package versions (`server/`,
+`core/`, `client/` pyproject, web client `package.json`) stay at 0.1.0, and
+nothing at runtime tells which version runs where. Server, GPU worker and
+clients are built and deployed on different machines at different times.
+Run a `design` session after NO-TICKET.cpu-query-server. Options raised:
+one version from `VERSION` for all parts, a `/version` endpoint with a
+protocol version that worker and clients check, the build (version, commit)
+stamped into every image, per-part versions with a compatibility table.
+Source: Ben, 2026-12-20
+
 ### Correctness bugs in queue, runs and rescan
 `clear_queue` calls the wrong function (T1.4), rescans share the literal run
 id `reindexing_run` (T1.5), blocking `httpx.get` inside the async rescan
