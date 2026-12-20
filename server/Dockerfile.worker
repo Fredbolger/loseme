@@ -1,0 +1,27 @@
+# Embedding worker for the GPU machine (NO-TICKET.gpu-embedding-worker).
+# Same base and CUDA build of torch as server/Dockerfile, but only the code
+# the worker runs: core, the chunkers and providers, wiring and the worker.
+# No API, storage or preview code; the worker never touches the databases.
+FROM python:3.11-slim AS loseme-worker
+
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get install -y build-essential zlib1g-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY core/ /core/
+RUN pip install --no-cache-dir /core
+
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cu121
+
+COPY server/requirements-worker.txt .
+RUN pip install --no-cache-dir -r requirements-worker.txt
+
+COPY server/pipeline/ pipeline/
+COPY server/wiring.py wiring.py
+COPY server/worker/   worker/
+
+ENV PYTHONPATH=/app
+
+CMD ["python", "-m", "worker"]

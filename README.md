@@ -93,7 +93,8 @@ A change to any input produces a new ID, triggering re-indexing and stale vector
 │   ├── storage/
 │   │   ├── metadata_db/    # SQLite: runs, document parts, migrations
 │   │   └── vector_db/      # Qdrant store, in-memory store (for tests)
-│   └── preview/            # Server-side preview generators
+│   ├── preview/            # Server-side preview generators
+│   └── worker/             # Embedding worker for the GPU machine (python -m worker)
 │
 ├── client/                 # Client container
 │   ├── cli/                # Typer CLI (ingest, sources, search)
@@ -172,6 +173,51 @@ The client exposes the web UI on port `3000`.
 | `LOSEME_DEVICE_ID` | Unique name for this client device |
 | `LOSEME_API_KEY` | Must match server key if auth is enabled |
 | `LOSEME_INGEST_SIDECAR_URL` | URL of the ingest sidecar service (default: `http://ingest-sidecar:3000`) | Handles filesystem and Thunderbird ingestion via the legacy Python client |
+
+---
+
+### 3. GPU Embedding Worker (optional)
+
+The worker runs on a machine with an NVIDIA GPU that may be switched on only
+now and then. While it runs it claims waiting document parts from the server,
+chunks and embeds them, and sends chunks and vectors back
+(`POST /embedding/claim`, `POST /embedding/results`). It keeps no state
+besides the downloaded model files and never accesses the server's
+databases; stopping it at any time loses nothing, because parts it had
+claimed return to the queue when their lease expires.
+
+```bash
+cp .env.worker.example .env.worker
+# Edit .env.worker — set LOSEME_API_URL and LOSEME_API_KEY
+
+docker compose -f docker-compose.worker.yml up -d --build
+docker compose -f docker-compose.worker.yml logs -f worker   # "Submitted part …" per embedded part
+```
+
+The worker is its own Compose project (`loseme-worker`), so it can run from
+the same checkout as the server without touching the server's containers.
+Its first start downloads the embedding model into its own cache volume.
+For now the server still embeds documents itself as well; both share the
+queue without embedding a part twice.
+
+**`.env.worker` variables:**
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `LOSEME_API_URL` | URL of the server API; `http://host.docker.internal:8000` for a server on the same machine | `http://localhost:8000` |
+| `LOSEME_API_KEY` | The server's API key | *(empty)* |
+| `LOSEME_EMBEDDING_MODEL` | Must equal the server's | `sentence-transformer:all-MiniLM-L6-v2` |
+| `LOSEME_CHUNKER` | Must equal the server's | `simple` |
+| `LOSEME_USE_CUDA` | Run BGE-M3 on the GPU | `false` |
+| `LOSEME_WORKER_BATCH_SIZE` | Parts per claim (1–256) | `16` |
+| `LOSEME_WORKER_LEASE_SECONDS` | Lease per claim (30–3600) | `600` |
+| `LOSEME_WORKER_POLL_SECONDS` | Wait when the queue is empty | `30` |
+
+If the model or chunker differs from the server's, the server refuses the
+worker (HTTP 409); the worker logs both settings and tries again every
+5 minutes. While the server is unreachable it retries with waits growing up
+to 5 minutes. Defaults in the table are those of the code; `.env.worker.example`
+sets the values for BGE-M3 with the semantic chunker.
 
 ---
 

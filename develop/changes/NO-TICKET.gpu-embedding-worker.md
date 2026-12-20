@@ -269,12 +269,29 @@ through FastAPI's test client, with the dummy embedding provider and the
     - the idle poll.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 366 passed. Full suite 452 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M3: Worker image and Compose file (Status: IMPLEMENTING)
+### M3: Worker image and Compose file (Status: PARTIALLY_DONE)
 
 **Acceptance Criteria:**
-- [ ] `docker compose -f docker-compose.worker.yml config` succeeds with `.env.worker.example` copied to `.env.worker` (WORKER-004); command output
+- [x] `docker compose -f docker-compose.worker.yml config` succeeds with `.env.worker.example` copied to `.env.worker` (WORKER-004); command output
 - [ ] The worker image contains no `api/`, `storage/` or `preview/` code, and `python -m worker --help` (or a start without a reachable server) runs in it without import errors (WORKER-004); checked by `docker build` and `docker run` on the GPU machine (manual)
-- [ ] README has a section "GPU embedding worker" with setup and configuration (WORKER-004); checked by reading it
+- [x] README has a section "GPU embedding worker" with setup and configuration (WORKER-004); checked by reading it
+
+**Implementation Details:**
+- `server/Dockerfile.worker`: the server's base (`python:3.11-slim`, build tools, CUDA 12.1 build of torch), then only `core`, `server/pipeline/`, `server/wiring.py` and `server/worker/`; command `python -m worker`.
+  - torch without torchvision and torchaudio: the chunkers and providers do not import them.
+  - Dependencies come from a new `server/requirements-worker.txt`: what `pipeline/` imports, with the same versions as `server/requirements.txt` (no FastAPI, Qdrant client, pypdf, …).
+- `docker-compose.worker.yml`:
+  - Its own project name `loseme-worker`, so `up`/`down` from the same checkout never treat the server's containers as orphans.
+  - `runtime: nvidia` with a GPU reservation, `restart: unless-stopped`.
+  - `extra_hosts: host.docker.internal:host-gateway`, so a server on the same machine is reachable.
+  - Volume `hf_cache` for the model files. It is the worker project's own volume, so the model is downloaded once more on a machine that also runs the server.
+- `.env.worker.example` (committed; `.env.worker` is git-ignored like the other env files): BGE-M3 with the semantic chunker, as on the GPU machine.
+- README: new section "3. GPU Embedding Worker (optional)" under Quick Start, with setup, behavior and the variables table; `server/worker/` in the project structure.
+- Checks on the dev machine:
+  - `docker compose -f docker-compose.worker.yml config` succeeds with the example copied to `.env.worker` (removed again afterwards).
+  - A directory holding only what the image copies (`pipeline/`, `wiring.py`, `worker/`, plus core) imports all worker modules and builds the `simple` chunker without loading any `api`, `storage` or `preview` module; `python -m worker --help` works there.
+  - The image itself is not built here (no GPU, and the CUDA build of torch is several GB).
+- Open: the manual criterion, on the GPU machine.
 
 ### M4: The worker indexes on the GPU machine (Status: PENDING)
 
