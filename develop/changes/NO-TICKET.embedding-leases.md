@@ -332,14 +332,43 @@ run completion use them. No new routes yet.
   Verified non-vacuous: with the identity check and the skip check disabled, 5 tests fail (the 3 mismatch tests and 2 skip tests).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 341 passed. Full suite 427 passed, 17 failed, 1 collection error; the failures are the same as after M1.
 
-### M3: Results API (Status: PENDING)
+### M3: Results API (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] A result with a current token replaces the part's previous chunks in the vector store, marks the part processed with the new chunk IDs, raises the indexed count and dequeues it (QUEUE-005); covered by a test against an in-memory vector store
-- [ ] A result with a stale token is refused and stores nothing; a result after expiry but before any new claim is accepted (QUEUE-005); covered by tests
-- [ ] Under `qdrant-dense-sparse`, chunks without sparse vectors or with a dense size other than 1024 are refused per part, and the part stays leased (QUEUE-005); covered by a test
-- [ ] A result with a different model or chunker is answered 409 and stores nothing (QUEUE-003); covered by a test
-- [ ] The accepted result for the last part of a run whose discovery has stopped completes the run (RUNS-002); covered by a test
+- [x] A result with a current token replaces the part's previous chunks in the vector store, marks the part processed with the new chunk IDs, raises the indexed count and dequeues it (QUEUE-005); covered by a test against an in-memory vector store
+- [x] A result with a stale token is refused and stores nothing; a result after expiry but before any new claim is accepted (QUEUE-005); covered by tests
+- [x] Under `qdrant-dense-sparse`, chunks without sparse vectors or with a dense size other than 1024 are refused per part, and the part stays leased (QUEUE-005); covered by a test
+- [x] A result with a different model or chunker is answered 409 and stores nothing (QUEUE-003); covered by a test
+- [x] The accepted result for the last part of a run whose discovery has stopped completes the run (RUNS-002); covered by a test
+
+**Implementation Details:**
+- `server/api/app/routes/embedding.py`: `POST /embedding/results`.
+  - Request models `ResultsRequest` (at most 256 parts), `PartResult` and `ResultChunk`, as in the Design. Sparse keys arrive as digit strings and are read as token IDs.
+  - The model and chunker are checked first (409, reusing `identity_mismatch`).
+  - Then each part on its own:
+    - the token must be current;
+    - every chunk's vectors must fit the storage mode (`vector_requirements()`: dense size, plus sparse for `qdrant-dense-sparse` and `qdrant-hybrid`, plus per-token vectors for `qdrant-hybrid`).
+  - A refused part is listed with its reason ("stale lease token", "chunk D1: sparse vector missing", ...). Nothing of it is stored and it stays leased.
+  - An error while storing is also reported per part ("storage error: ..."); the part stays leased, so the worker can resend it.
+  - Chunks get their source type, path, device and part ID from the queued part, not from the worker.
+- `document_parts_queue.get_leased_part(document_part_id, lease_token)`: the queue row whose lease still has this token, whether or not it expired. A part that became failed has no token any more, so a late result for it is stale.
+- `server/api/app/part_storage.py` (new): `replace_part_chunks` removes the old chunks, records the part, adds the new chunks (3 attempts each), marks the part processed with the new chunk IDs, raises the indexed count and clears the distribution cache. The results route and `ingest_document_part` both use it.
+  - In ingestion, chunking and embedding now come before the old chunks are removed, so a failing embedding leaves the old chunks in place.
+- Bug fixed on the way: `document_parts.chunk_ids` is a JSON string, and ingestion passed it unparsed to `remove_chunks`. The Qdrant stores turned each character into a point ID, so **the old chunks of a re-indexed part were never deleted** (the in-memory store hid it by matching substrings). `replace_part_chunks` parses the list; the test checks the exact IDs passed. Chunks orphaned before this fix stay in Qdrant (see Follow-ups).
+- Known gap: between the token check and the dequeue, the lease can expire and be claimed again. Both results are then stored; the later one wins and the earlier one only fails to dequeue. Chunk IDs come from the chunker, so this needs a lease that ran out mid-request.
+- Tests: 11 new in `tests/test_embedding_leases.py` (`TestResultsRoute`):
+  - replacing chunks;
+  - zero chunks;
+  - stale token, then the current one;
+  - accepted after expiry;
+  - three incomplete-vector cases under `qdrant-dense-sparse`;
+  - two mismatches;
+  - completing the run;
+  - 401 without the key.
+
+  Verified non-vacuous: disabling the stale-token check, the vector check, the chunk ID parsing, the identity check or the completion call each makes its tests fail (1, 3, 1, 2 and 1 tests).
+- `test_loop_waits_for_leased_part_then_completes` (M1) now leases by the real clock. With a lease from the fixed test time it began to fail once the real clock passed that time plus 10 minutes, because the loop claims by the real clock.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 352 passed. Full suite 438 passed, 17 failed, 1 collection error; the failures are the same as before.
 
 ### M4: Indexing still works on the GPU machine (Status: PENDING)
 No worker exists yet, so the server's own loop does all the work, now through
@@ -352,6 +381,8 @@ leases.
 
 ## Follow-ups
 - The queue keeps rows of deleted runs: on the GPU machine about 5,230 of 5,553 queued rows (with their full text) belonged to runs that no longer exist, plus one row of the old shared `reindexing_run` (T1.5). They are never handed out, but they take up space. Delete queue rows with a run deletion, and clean up existing orphans once.
+- Orphaned chunks: until M3, re-indexing a changed part never deleted its old chunks from Qdrant (see M3). `server/api/app/audit_orphan_chunks.py` can find them; clean them up once on the GPU machine.
+- `upsert_document_part` does not update `checksum` (nor `source_type`, `source_instance_id`, `device_id`, `created_at`) when the part exists. A part whose content changed keeps its first checksum, so the skip check sees it as changed and re-embeds it on every scan. Not changed here: the skip rule is out of scope.
 - Web client: after "Scan" on the Sources tab, the "Re-index already processed documents?" dialog kept reappearing after a choice (user, 2026-12-20). Only one run per choice reached the server, so it is a UI issue; not reproduced yet.
 
 ## Open questions

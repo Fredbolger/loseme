@@ -1,12 +1,12 @@
 import os
-from api.app.cache import distribution_cache
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from pathlib import Path
 
 from loseme_core.models import DocumentPart
 from storage.metadata_db.indexing_runs import show_runs, increment_indexed_count
-from storage.metadata_db.document_parts import upsert_document_part, get_document_part_by_id, mark_document_part_processed
+from storage.metadata_db.document_parts import get_document_part_by_id, mark_document_part_processed
+from api.app.part_storage import replace_part_chunks
 from storage.vector_db.runtime import get_vector_store
 from wiring import build_embedding_provider, build_chunker
 import logging
@@ -90,38 +90,6 @@ def ingest_document_part(req: IngestDocumentPartRequest, force_reprocess: bool =
     try:
         logger.info(f"Ingesting document part ID {req.document_part_id} for run_id {req.run_id}")
 
-        if old_part:
-            if old_part["chunk_ids"] is None:
-                #raise ValueError(f"Existing document part with ID {req.document_part_id} has no chunk_ids. Cannot remove old chunks.")
-                logger.warning(f"Existing document part with ID {req.document_part_id} has no chunk_ids. Skipping chunk removal.")
-            else:
-                store.remove_chunks(chunk_ids=old_part["chunk_ids"])
-        else:
-            logger.debug(f"No existing document part with ID {req.document_part_id} found. Proceeding with ingestion.")
-
-        upsert_document_part(
-            part={
-                "document_part_id": req.document_part_id,
-                "checksum": req.checksum,
-                "source_type": req.source_type,
-                "source_instance_id": req.source_instance_id,
-                "device_id": req.device_id,
-                "source_path": req.source_path,
-                "unit_locator": req.unit_locator,
-                "content_type": req.content_type,
-                "extractor_name": req.extractor_name,
-                "extractor_version": req.extractor_version,
-                "chunker_name": chunker.name,
-                "chunker_version": chunker.version,
-                "metadata_json": req.metadata_json,
-                "created_at": req.created_at,
-                "updated_at": req.updated_at,
-                "text": req.text,
-                "scope_json": req.scope_json,
-            },
-            run_id=req.run_id,
-        )
-
         part = DocumentPart(
             document_part_id=req.document_part_id,
             checksum=req.checksum,
@@ -142,32 +110,20 @@ def ingest_document_part(req: IngestDocumentPartRequest, force_reprocess: bool =
 
         chunks, _ = chunker.chunk(part)
         if chunks is None or len(chunks) == 0:
-            logger.warning(f"Chunker returned no chunks for document part ID {req.document_part_id}. Generating a single empty chunk.")
+            logger.warning(f"Chunker returned no chunks for document part ID {req.document_part_id}.")
+            chunks = []
 
+        embeddings = []
         for chunk in chunks:
-            text_to_embed = chunk.text or ""
             if not chunk.text:
                 logger.warning(f"Chunk with ID {chunk.id} has no text. Generating empty embedding.")
-            embeddings = embedding_provider.embed_document(text_to_embed)
+            embeddings.append(embedding_provider.embed_document(chunk.text or ""))
 
-            max_retries = 3
-
-            for attempt in range(1, max_retries + 1):
-                try:
-                    store.add(chunk, embeddings)
-                    break  # Success! Exit the loop
-                except Exception as e:
-                    if attempt == max_retries:
-                        logger.error(f"Failed to add chunk with ID {chunk.id} after {max_retries} attempts: {str(e)}")
-                        raise
-                    else:
-                        logger.warning(f"Error adding chunk with ID {chunk.id} (attempt {attempt}): {str(e)}. Retrying...")
-
-
-        # Always mark as processed after successful ingestion
-        mark_document_part_processed(run_id=req.run_id, document_part_id=req.document_part_id, chunk_ids=[c.id for c in chunks])
-        increment_indexed_count(run_id=req.run_id)
-        distribution_cache.invalidate_prefix("distribution:")
+        # Shared with the results route of embedding workers (QUEUE-005).
+        replace_part_chunks(
+            store, req.model_dump(), req.run_id, chunks, embeddings,
+            chunker_name=chunker.name, chunker_version=chunker.version, old_part=old_part,
+        )
         return {
             "accepted": True,
             "skipped": False,

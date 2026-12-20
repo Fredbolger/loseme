@@ -187,6 +187,18 @@ def get_next_document_part_from_queue(run_id: str, lease_seconds: int = LOOP_LEA
     return _part_from_row(rows[0]) if rows else None
 
 
+def get_leased_part(document_part_id: str, lease_token: str) -> Optional[dict]:
+    """The queue row of a part whose current lease has this token, also after
+    the lease expired as long as nobody claimed the part since (QUEUE-005);
+    None if the token is stale."""
+    row = fetch_one(
+        "SELECT * FROM document_parts_queue "
+        "WHERE document_part_id = ? AND lease_token = ? AND state = 'leased'",
+        (document_part_id, lease_token),
+    )
+    return _part_from_row(row) if row is not None else None
+
+
 def count_open_parts(run_id: str) -> int:
     """Parts of a run that are pending or leased (RUNS-002); failed parts
     do not count."""

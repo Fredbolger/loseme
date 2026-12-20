@@ -188,7 +188,9 @@ class TestRunCompletion:
         # last part; it must not complete the run then (RUNS-002).
         _add_run("r1", is_discovering=0)
         _queue("r1", "p")
-        (part,) = _claim()
+        # Leased by the real clock: the loop claims with it, so a lease from
+        # the fixed T0 would already have expired.
+        (part,) = _claim(now=datetime.utcnow())
         sleeps = []
 
         def fake_sleep(seconds):
@@ -267,12 +269,16 @@ def api(db):
     from pipeline.embeddings.dummy import DummyEmbeddingProvider
     from storage.vector_db.in_memory import InMemoryVectorStore
     embedder = DummyEmbeddingProvider(dimension=8)
-    with patch("storage.vector_db.runtime.get_vector_store", return_value=InMemoryVectorStore(dimension=8)), \
+    store = InMemoryVectorStore(dimension=8)
+    with patch("storage.vector_db.runtime.get_vector_store", return_value=store), \
          patch("storage.vector_db.runtime.get_embedding_provider", return_value=embedder), \
-         patch("wiring.build_embedding_provider", return_value=embedder):
+         patch("wiring.build_embedding_provider", return_value=embedder), \
+         patch("loseme_core.config.VECTOR_STORAGE", "qdrant"):
         from api.app.main import app
         with patch("api.app.routes.embedding.server_identity", return_value=SERVER):
-            yield TestClient(app)
+            client = TestClient(app)
+            client.store = store  # the vector store the results route writes to
+            yield client
 
 
 def _index_part(part_id, checksum):
@@ -377,3 +383,144 @@ class TestClaimRoute:
             assert api.post("/embedding/claim", json=CLAIM).status_code == 401
             ok = api.post("/embedding/claim", json=CLAIM, headers={"X-API-Key": "secret-for-test"})
             assert ok.status_code == 200
+
+
+# --- M3: POST /embedding/results (QUEUE-005, QUEUE-003, RUNS-002) ------------
+
+def _vec(seed, size=8):
+    return [float(seed + 1)] + [0.0] * (size - 1)
+
+
+def _chunk(chunk_id, index, dense=None, sparse=None):
+    return {"id": chunk_id, "text": "text " + chunk_id, "index": index,
+            "unit_locator": "loc", "metadata": {"page": index},
+            "dense": dense if dense is not None else _vec(index),
+            "sparse": sparse, "colbert": None}
+
+
+def _result(part_id, token, chunks):
+    return {**CLAIM, "parts": [{"document_part_id": part_id, "lease_token": token, "chunks": chunks}]}
+
+
+def _claim_one(api, at=None, lease_seconds=600):
+    """Claim through the route, optionally at a fixed time."""
+    if at is None:
+        (part,) = api.post("/embedding/claim", json={**CLAIM, "lease_seconds": lease_seconds}).json()["parts"]
+        return part["lease_token"]
+    with patch("storage.metadata_db.document_parts_queue._utcnow", return_value=at):
+        (part,) = api.post("/embedding/claim", json={**CLAIM, "lease_seconds": lease_seconds}).json()["parts"]
+    return part["lease_token"]
+
+
+def _stored_ids(api):
+    return sorted(chunk.id for chunk, _ in api.store._data)
+
+
+def _chunk_ids(part_id):
+    from storage.metadata_db.document_parts import get_document_part_by_id
+    return get_document_part_by_id(part_id)["chunk_ids"]
+
+
+class TestResultsRoute:
+
+    def test_result_replaces_old_chunks_and_completes_the_part(self, api):
+        from loseme_core.models import Chunk
+        from storage.metadata_db.document_parts import mark_document_part_processed
+        _add_run("r1")
+        _index_part("p1", "old-checksum")
+        for i, cid in enumerate(["C1", "C2"]):
+            api.store.add(Chunk(id=cid, source_type="filesystem", source_path="/data/p1.txt",
+                                document_part_id="p1", device_id="dev", unit_locator="loc", index=i), _vec(i))
+        mark_document_part_processed("p1", "older-run", chunk_ids=["C1", "C2"])
+        _queue("r1", "p1")
+        token = _claim_one(api)
+
+        with patch.object(api.store, "remove_chunks", wraps=api.store.remove_chunks) as remove:
+            resp = api.post("/embedding/results",
+                            json=_result("p1", token, [_chunk("D1", 0), _chunk("D2", 1), _chunk("D3", 2)]))
+        assert resp.status_code == 200
+        assert resp.json() == {"accepted": ["p1"], "refused": []}
+        # a list of IDs: the Qdrant stores would iterate a JSON string per character
+        remove.assert_called_once_with(chunk_ids=["C1", "C2"])
+        assert _stored_ids(api) == ["D1", "D2", "D3"]
+        assert json.loads(_chunk_ids("p1")) == ["D1", "D2", "D3"]
+        stored = {c.id: c for c, _ in api.store._data}
+        assert stored["D2"].source_path == "/data/p1.txt" and stored["D2"].metadata == {"page": 1}
+        assert _indexed_count("r1") == 1
+        assert "p1" not in _rows()
+
+    def test_part_with_zero_chunks_is_accepted(self, api):
+        _add_run("r1")
+        _queue("r1", "p1")
+        token = _claim_one(api)
+        assert api.post("/embedding/results", json=_result("p1", token, [])).json()["accepted"] == ["p1"]
+        assert "p1" not in _rows()
+
+    def test_stale_token_is_refused_and_stores_nothing(self, api):
+        _add_run("r1")
+        _queue("r1", "p1")
+        t1 = _claim_one(api, at=T0, lease_seconds=30)
+        t2 = _claim_one(api, at=T0 + timedelta(seconds=31), lease_seconds=30)
+        assert t1 != t2
+
+        resp = api.post("/embedding/results", json=_result("p1", t1, [_chunk("D1", 0)])).json()
+        assert resp["accepted"] == []
+        assert resp["refused"] == [{"document_part_id": "p1", "reason": "stale lease token"}]
+        assert _stored_ids(api) == []
+        assert _rows()["p1"]["lease_token"] == t2 and _indexed_count("r1") == 0
+
+        assert api.post("/embedding/results", json=_result("p1", t2, [_chunk("D1", 0)])).json()["accepted"] == ["p1"]
+
+    def test_result_after_expiry_without_new_claim_is_accepted(self, api):
+        _add_run("r1")
+        _queue("r1", "p1")
+        token = _claim_one(api, at=T0, lease_seconds=30)  # long expired by the real clock
+        resp = api.post("/embedding/results", json=_result("p1", token, [_chunk("D1", 0)])).json()
+        assert resp["accepted"] == ["p1"]
+        assert _stored_ids(api) == ["D1"]
+
+    @pytest.mark.parametrize("chunk, reason", [
+        (_chunk("D1", 0, dense=_vec(0, 1024), sparse=None), "sparse vector missing"),
+        (_chunk("D1", 0, dense=_vec(0, 8), sparse={"17": 0.4}), "dense size 8, expected 1024"),
+        (_chunk("D1", 0, dense=[], sparse={"17": 0.4}), "dense vector missing"),
+    ])
+    def test_dense_sparse_mode_refuses_incomplete_vectors(self, api, chunk, reason):
+        _add_run("r1")
+        _queue("r1", "p1")
+        token = _claim_one(api)
+        good = _chunk("D0", 1, dense=_vec(1, 1024), sparse={"5": 0.2})
+        with patch("loseme_core.config.VECTOR_STORAGE", "qdrant-dense-sparse"):
+            resp = api.post("/embedding/results", json=_result("p1", token, [good, chunk])).json()
+        assert resp["accepted"] == []
+        (refusal,) = resp["refused"]
+        assert refusal["document_part_id"] == "p1" and reason in refusal["reason"]
+        assert _stored_ids(api) == []
+        row = _rows()["p1"]
+        assert row["state"] == "leased" and row["lease_token"] == token
+        assert _indexed_count("r1") == 0
+
+    @pytest.mark.parametrize("change", [
+        {"model": "nomic"},
+        {"chunker": {"name": "simple", "version": "2.0"}},
+    ])
+    def test_model_or_chunker_mismatch_is_409_and_stores_nothing(self, api, change):
+        _add_run("r1")
+        _queue("r1", "p1")
+        token = _claim_one(api)
+        resp = api.post("/embedding/results", json={**_result("p1", token, [_chunk("D1", 0)]), **change})
+        assert resp.status_code == 409
+        assert resp.json()["server"] == SERVER
+        assert _stored_ids(api) == []
+        assert _rows()["p1"]["lease_token"] == token
+
+    def test_result_for_last_part_completes_the_run(self, api):
+        _add_run("r1", is_discovering=0)
+        _queue("r1", "p1")
+        token = _claim_one(api)
+        assert _status("r1") == "running"
+        api.post("/embedding/results", json=_result("p1", token, [_chunk("D1", 0)]))
+        assert _status("r1") == "completed"
+
+    def test_results_require_the_api_key(self, api):
+        with patch("api.app.core.auth._API_KEY", "secret-for-test"):
+            assert api.post("/embedding/results", json={**CLAIM, "parts": []}).status_code == 401
