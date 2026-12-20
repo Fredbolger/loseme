@@ -1,8 +1,8 @@
 """Completing indexing runs (NO-TICKET.embedding-leases, RUNS-002).
 
 A run completes once its discovery has stopped and none of its parts is
-pending or leased, whoever processed the last part: the server's indexing
-loop, a worker's result, or the end of discovery itself.
+pending or leased: after a worker's result, a skipped part, or the end of
+discovery itself.
 """
 import logging
 
@@ -11,15 +11,6 @@ from storage.metadata_db.document_parts_queue import count_open_parts
 from storage.metadata_db.indexing_runs import load_run_by_id, stop_indexing, update_status
 
 logger = logging.getLogger(__name__)
-
-
-def _empty_cuda_cache() -> None:
-    try:
-        import torch
-    except ImportError:
-        return
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
 
 
 def cleanup_run(run_id: str) -> None:
@@ -33,7 +24,6 @@ def cleanup_run(run_id: str) -> None:
         get_vector_store().remove_chunks(chunk_ids_flattened)
         remove_document_parts_by_id(stale_document_ids)
     update_status(run_id, "completed")
-    _empty_cuda_cache()
     logger.info(f"Indexing run {run_id} completed.")
 
 

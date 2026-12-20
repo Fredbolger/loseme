@@ -4,7 +4,7 @@ import logging
 import sys
  
 from api.app.routes import (
-    ingest_router, health_router, search_router, document_router,
+    health_router, search_router, document_router,
     chunk_router, runs_router, sources_router, queue_router, database_router, llm_router, paperless_router, ml_labels_router,
     embedding_router,
 )
@@ -48,7 +48,6 @@ app.add_middleware(
 )
 
 
-app.include_router(ingest_router)
 app.include_router(health_router)
 app.include_router(search_router)
 app.include_router(document_router)

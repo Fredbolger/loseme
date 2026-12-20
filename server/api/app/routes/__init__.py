@@ -1,4 +1,3 @@
-from .ingest import router as ingest_router
 from .health import router as health_router
 from .search import router as search_router
 from .documents import router as document_router
@@ -12,4 +11,4 @@ from .paperless import router as paperless_router
 from .ml_labels import router as ml_labels_router
 from .embedding import router as embedding_router
 
-__all__ = ["ingest_router", "health_router", "search_router", "document_router", "chunk_router", "runs_router", "sources_router", "queue_router", "database_router", "llm_router", "paperless_router", "ml_labels_router", "embedding_router"]
+__all__ = ["health_router", "search_router", "document_router", "chunk_router", "runs_router", "sources_router", "queue_router", "database_router", "llm_router", "paperless_router", "ml_labels_router", "embedding_router"]

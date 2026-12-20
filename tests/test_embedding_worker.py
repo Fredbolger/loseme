@@ -117,33 +117,33 @@ class TestDrainsTheQueue:
         assert {c.document_part_id for c, _ in api.store._data} == {"p1"}
 
 
-# --- WORKER-002: same results as in-process ingestion ------------------------
+# --- WORKER-002: reproducible results ---------------------------------------
 
-class TestSameResultsAsIngestion:
+class TestReproducibleResults:
 
-    def test_worker_and_in_process_ingestion_store_the_same_chunks(self, api):
-        from api.app.routes import ingest
-        from storage.vector_db.in_memory import InMemoryVectorStore
+    def test_two_workers_store_the_same_chunks(self, api):
+        # Replaces the comparison with the removed in-process ingestion
+        # (NO-TICKET.cpu-query-server): a part re-embedded by another worker
+        # replaces its chunks exactly.
+        from storage.metadata_db.indexing_runs import set_force_reprocess
         _add_run("r1")
         _queue("r1", "p1")
-        _worker(api).run_once()
-        by_worker = _stored(api.store)
-        assert len(by_worker) > 1  # several chunks, so IDs and indexes are compared
+        assert _worker(api).run_once() == 1
+        by_first = dict(_stored(api.store))
+        assert len(by_first) > 1  # several chunks, so IDs and indexes are compared
 
-        # The same part ingested in-process, with the same chunker and model.
-        queued = _claimable_copy()
-        reference = InMemoryVectorStore(dimension=8)
-        with patch.object(ingest, "store", reference), \
-             patch.object(ingest, "chunker", SimpleTextChunker()), \
-             patch.object(ingest, "embedding_provider", DummyEmbeddingProvider(dimension=8)):
-            result = ingest.ingest_document_part(ingest.IngestDocumentPartRequest(**queued),
-                                                 force_reprocess=True)
-        assert result == {"accepted": True, "skipped": False}
-        by_ingestion = _stored(reference)
+        # The same part again, in a forced run, embedded by a second worker.
+        _add_run("r2")
+        set_force_reprocess("r2", True)
+        _queue("r2", "p1")
+        assert _worker(api).run_once() == 1
+        by_second = _stored(api.store)
 
-        assert by_worker.keys() == by_ingestion.keys()
-        for chunk_id, (chunk, vector) in by_worker.items():
-            ref_chunk, ref_vector = by_ingestion[chunk_id]
+        assert by_second.keys() == by_first.keys()
+        assert len(api.store._data) == len(by_second)  # old chunks replaced, not duplicated
+        for chunk_id, (chunk, vector) in by_second.items():
+            ref_chunk, ref_vector = by_first[chunk_id]
+            assert chunk is not ref_chunk  # stored anew, not left over
             assert (chunk.text, chunk.index, chunk.unit_locator, chunk.metadata) == \
                    (ref_chunk.text, ref_chunk.index, ref_chunk.unit_locator, ref_chunk.metadata)
             assert (chunk.source_path, chunk.device_id, chunk.source_type) == \
@@ -182,13 +182,6 @@ def _part_dict(part_id, text):
         "metadata_json": {}, "scope_json": {"type": "filesystem"},
         "created_at": T0.isoformat(), "updated_at": T0.isoformat(),
     }
-
-
-def _claimable_copy():
-    """The fields of part p1 as the ingest route receives them."""
-    part = _part_dict("p1", LONG_TEXT)
-    part.update(unit_locator="filesystem:/data/p1.txt", metadata_json={"k": "v"})
-    return {k: v for k, v in part.items() if k != "lease_token"}
 
 
 # --- WORKER-003: unavailable or refusing server, failing parts ---------------

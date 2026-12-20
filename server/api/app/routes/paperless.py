@@ -466,8 +466,8 @@ async def trigger_scan(source_id: str, background_tasks: BackgroundTasks, force:
     
     # Start the indexing process for this run
     try:
-        start_indexing_run(run_id, background_tasks, force_reprocess=force)
-        logger.info(f"Started indexing process for Paperless run {run_id} (force={force})")
+        start_indexing_run(run_id, force_reprocess=force)
+        logger.info(f"Started Paperless run {run_id} (force={force})")
     except Exception as e:
         logger.error(f"Failed to start indexing process for run {run_id}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to start indexing: {str(e)}")

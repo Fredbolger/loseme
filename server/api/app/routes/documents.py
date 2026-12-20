@@ -370,15 +370,11 @@ def rescan_document(document_part_id: str):
                 # Ensure the run is active for processing
                 # If this is a new reindexing run, we need to start it
                 if run_id == "reindexing_run":
-                    from fastapi import BackgroundTasks
                     from .runs import start_indexing_run
-                    
-                    # Create a mock background tasks object
-                    background_tasks = BackgroundTasks()
-                    
-                    # Start the indexing process for this run
+
+                    # Mark the run running; a worker embeds the part (RUNS-003).
                     try:
-                        start_indexing_run(run_id, background_tasks, force_reprocess=True)
+                        start_indexing_run(run_id, force_reprocess=True)
                         logger.info(f"Started indexing process for reindexing run {run_id}")
                     except Exception as e:
                         logger.error(f"Failed to start indexing process for run {run_id}: {str(e)}")

@@ -355,13 +355,57 @@ Alternatives considered:
   - the skip at claim time (3).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 375 passed. Full suite 461 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M2: The server no longer embeds documents (Status: IMPLEMENTING)
+### M2: The server no longer embeds documents (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] Starting a run with two changed parts and stopping its discovery leaves the run running, both parts pending and the vector store empty; no background task is started (RUNS-003, RUNS-002); covered by tests
-- [ ] A stop request interrupts a running run at once; claims skip its parts until it is resumed, then hand them out (RUNS-003, QUEUE-001); covered by a test
-- [ ] `POST /ingest/document_part` and `GET /queue/next/{run_id}` answer 404, and `server/api/app/routes/ingest.py` and `get_next_document_part_from_queue` are gone (RUNS-003, QUEUE-001); covered by a test and `grep`
-- [ ] The T1.3 race tests pass against `claim_document_parts`; the moved skip, loop and comparison tests pass (QUEUE-001, WORKER-002); listed in the Implementation Details
+- [x] Starting a run with two changed parts and stopping its discovery leaves the run running, both parts pending and the vector store empty; no background task is started (RUNS-003, RUNS-002); covered by tests
+- [x] A stop request interrupts a running run at once; claims skip its parts until it is resumed, then hand them out (RUNS-003, QUEUE-001); covered by a test
+- [x] `POST /ingest/document_part` and `GET /queue/next/{run_id}` answer 404, and `server/api/app/routes/ingest.py` and `get_next_document_part_from_queue` are gone (RUNS-003, QUEUE-001); covered by a test and `grep`
+- [x] The T1.3 race tests pass against `claim_document_parts`; the moved skip, loop and comparison tests pass (QUEUE-001, WORKER-002); listed in the Implementation Details
+
+**Implementation Details:**
+- `server/api/app/routes/runs.py`:
+  - `run_indexing_process` is removed, together with the `torch` import.
+  - `start_indexing_run` and `resume_indexing_run` take no `BackgroundTasks` and start nothing. Callers in `paperless.py` and `documents.py` are adjusted; the latter built a `BackgroundTasks` itself that never ran.
+  - New `stop_run` serves `request_stop` and `stop_latest`. It sets the stop request and marks a *running* run interrupted. A finished run keeps its status: before, `request_stop` set `interrupted` on any run and `stop_latest` set none.
+  - `resume` clears the stop request through `set_run_resume`, as before.
+- Removed:
+  - `server/api/app/routes/ingest.py` (`POST /ingest/document_part`) and its router;
+  - `GET /queue/next/{run_id}`;
+  - `get_next_document_part_from_queue` and `LOOP_LEASE_SECONDS`;
+  - `run_completion._empty_cuda_cache`.
+- Tests of removed code, moved:
+  - `tests/test_queue.py`: the two T1.3 race tests claim with `claim_document_parts` (helper `_claim_one`) on a running run. The race assertions are unchanged.
+  - `tests/test_ingest_skip_logic.py` (8 tests): the same scenarios run end to end. A scan queues the part through `POST /queue/add`, the worker from `server/worker` embeds it, and a later scan is checked by the skip at queuing. Scenarios:
+    - first scan;
+    - unchanged rescan skipped, counted and completed;
+    - changed checksum, extractor version or extractor name queued;
+    - forced run queued and re-embedded;
+    - indexed count.
+  - `tests/test_api_integration.py`: documents are indexed through `/queue/add` and a worker; the fixture fixes the server identity as in the lease tests. The four ingest-route tests become:
+    - queue and worker index a part;
+    - the second scan is skipped;
+    - a changed checksum is queued;
+    - `POST /ingest/document_part` and `GET /queue/next/…` answer 404. This replaces "unknown run id returns 404", a check of the removed route.
+
+    The 8 search tests still fail on the missing `search_sessions` table, as before. Their indexing steps now pass.
+  - `tests/test_embedding_leases.py`:
+    - The loop claim test is now a claim test.
+    - The loop-waits test is now RUNS-002's first two scenarios: discovery stops with a leased part, the run stays running, then completes after the result.
+    - The force-flag test no longer patches the loop.
+  - `tests/test_embedding_worker.py` (WORKER-002): two workers embed the same part, the second in a forced run. The chunks are equal and replaced, not duplicated.
+- New `tests/test_server_without_embedding.py` (5 tests, in the unit list):
+  - A started run, and a resumed one, keeps its parts pending and the store empty. FastAPI's test client runs background tasks before returning, so a loop would have embedded them.
+  - `request_stop` and `stop_latest` interrupt at once, claims skip the run's parts, and resume hands them out.
+  - A stop leaves a completed run completed.
+- Checks that the tests are not vacuous:
+  - Against the previous commit, every new test hangs at `start_indexing`, because the old loop starts and waits.
+  - With the interrupt removed, the stop tests fail (2).
+  - With the interrupt applied to any status, the completed-run test fails (1).
+  - With resume no longer clearing the stop request, the stop tests fail (2).
+- `grep` finds no `get_next_document_part_from_queue`, `run_indexing_process`, `ingest_document_part` or `LOOP_LEASE_SECONDS` in `server/`, `client/`, `core/`, and no caller of the removed routes in the clients.
+- For sync: the ROADMAP *Later* entry "Replace the busy-poll indexing loop" (T4.3) is resolved by this change.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 380 passed. Full suite 466 passed, 17 failed, 1 collection error; the failures are the same as before.
 
 ### M3: CPU-only server image (Status: PENDING)
 

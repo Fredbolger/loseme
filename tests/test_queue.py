@@ -22,14 +22,30 @@ import pytest
 # T1.3 Race Condition Regression Test
 # =============================================================================
 
+def _claim_one(run_id):
+    """Lease one part the way workers do (claim_document_parts, QUEUE-001);
+    the only claim left since the server's loop was removed."""
+    from storage.metadata_db.document_parts_queue import claim_document_parts
+    parts = claim_document_parts(limit=1, lease_seconds=600)
+    assert all(p["run_id"] == run_id for p in parts)
+    return parts[0] if parts else None
+
+
+def _add_running_run(db_conn, run_id):
+    """Claims only hand out parts of running runs."""
+    now = datetime.now().isoformat()
+    db_conn.execute(
+        "INSERT INTO indexing_runs (id, source_type, scope_json, status, started_at, updated_at) "
+        "VALUES (?, 'filesystem', '{}', 'running', ?, ?)", (run_id, now, now))
+    db_conn.commit()
+
+
 class TestQueueRaceCondition:
     """
     Tests for T1.3: Queue claim race condition.
-    
-    Current bug: get_next_document_part_from_queue uses SELECT then process,
-    allowing two workers to claim the same row.
-    
-    Expected: These tests should FAIL until atomic claim is implemented.
+
+    The bug was: claiming a part used SELECT then process, allowing two
+    workers to claim the same row. Claims are now atomic leases.
     """
 
     def test_two_workers_can_claim_same_queue_row(self, db_conn):
@@ -40,15 +56,12 @@ class TestQueueRaceCondition:
         This test should FAIL (i.e., the race condition should be reproducible)
         until T1.3 is fixed with atomic claim.
         """
-        from storage.metadata_db.document_parts_queue import (
-            add_document_part_to_queue,
-            get_next_document_part_from_queue,
-        )
+        from storage.metadata_db.document_parts_queue import add_document_part_to_queue
 
         # Create a test queue function that uses the current (buggy) implementation
         def mock_get_next_and_remove(run_id):
             """Simulates current buggy behavior: get then process separately"""
-            part = get_next_document_part_from_queue(run_id)
+            part = _claim_one(run_id)
             if part:
                 # In the current code, there's no atomic claim - another worker
                 # could get the same part between get and process
@@ -100,6 +113,7 @@ class TestQueueRaceCondition:
         queue_module.fetch_all = lambda query, params=(): db_conn.execute(query, params).fetchall()
 
         try:
+            _add_running_run(db_conn, run_id)
             # Add one part to the queue
             add_document_part_to_queue(part1, run_id)
             
@@ -158,15 +172,10 @@ class TestQueueRaceCondition:
     
     def test_get_next_document_part_returns_same_row_twice(self, db_conn):
         """
-        Direct regression test: get_next_document_part_from_queue can return
-        the same row to multiple callers without any claim mechanism.
-        
-        This should FAIL until atomic claim is implemented.
+        Direct regression test: a claim must not return the same row to
+        multiple callers.
         """
-        from storage.metadata_db.document_parts_queue import (
-            add_document_part_to_queue,
-            get_next_document_part_from_queue,
-        )
+        from storage.metadata_db.document_parts_queue import add_document_part_to_queue
 
         # Patch database functions
         import storage.metadata_db.document_parts_queue as queue_module
@@ -207,17 +216,19 @@ class TestQueueRaceCondition:
                 "scope_json": {"type": "filesystem"}
             }
             
+            _add_running_run(db_conn, run_id)
             # Add one part to queue
             add_document_part_to_queue(part, run_id)
-            
-            # Call get_next twice - without atomic claim, both calls can return the same part
-            part1 = get_next_document_part_from_queue(run_id)
-            part2 = get_next_document_part_from_queue(run_id)
+
+            # Claim twice - without atomic claim, both calls can return the same part
+            part1 = _claim_one(run_id)
+            part2 = _claim_one(run_id)
+            assert part1 is not None and part1["document_part_id"] == "race_test_part"
             
             # Current bug: both calls return the same part
             if part1 and part2 and part1["document_part_id"] == part2["document_part_id"]:
                 assert False, (
-                    f"RACE CONDITION: get_next_document_part_from_queue returned the same part "
+                    f"RACE CONDITION: claim_document_parts returned the same part "
                     f"twice: {part1['document_part_id']}. This is the bug that T1.3 should fix."
                 )
                 

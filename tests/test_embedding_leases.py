@@ -110,15 +110,16 @@ class TestClaim:
         _queue("ok", "c", minute=2)
         assert [p["document_part_id"] for p in _claim()] == ["c"]
 
-    def test_loop_claim_skips_parts_leased_elsewhere(self, db):
-        from storage.metadata_db.document_parts_queue import get_next_document_part_from_queue
+    def test_claim_skips_parts_leased_elsewhere(self, db):
+        # Was a test of the server's loop claim; claims are the only way left
+        # (NO-TICKET.cpu-query-server).
         _add_run("r1")
         _queue("r1", "p1", minute=0)
         _queue("r1", "p2", minute=1)
         _claim(limit=1)  # a worker holds p1
-        part = get_next_document_part_from_queue("r1", now=T0)
+        (part,) = _claim(limit=16)
         assert part["document_part_id"] == "p2" and part["lease_token"]
-        assert get_next_document_part_from_queue("r1", now=T0) is None
+        assert _claim(limit=16) == []
 
 
 # --- QUEUE-002 ---------------------------------------------------------------
@@ -153,13 +154,11 @@ class TestExpiry:
 
 @pytest.fixture
 def runs_route(db):
-    """The runs route module, imported with model builders patched (the
-    ingest module builds chunker, embedder and store at import time)."""
-    from pipeline.embeddings.dummy import DummyEmbeddingProvider
+    """The runs route module, with the vector store patched (completing a run
+    removes stale chunks from it)."""
     from storage.vector_db.in_memory import InMemoryVectorStore
     store = InMemoryVectorStore(dimension=8)
-    with patch("wiring.build_embedding_provider", return_value=DummyEmbeddingProvider(dimension=8)), \
-         patch("storage.vector_db.runtime.get_vector_store", return_value=store):
+    with patch("storage.vector_db.runtime.get_vector_store", return_value=store):
         import api.app.routes.runs as runs
         yield runs
 
@@ -183,26 +182,19 @@ class TestRunCompletion:
         assert complete_run_if_done("r1") is True
         assert _status("r1") == "completed"
 
-    def test_loop_waits_for_leased_part_then_completes(self, runs_route):
-        # The server's loop finds nothing to claim while a worker holds the
-        # last part; it must not complete the run then (RUNS-002).
-        _add_run("r1", is_discovering=0)
+    def test_discovery_stop_keeps_run_with_leased_part_until_its_result(self, runs_route):
+        # RUNS-002, first two scenarios; replaces the test of the removed
+        # server loop waiting for a worker's lease.
+        from api.app.run_completion import complete_run_if_done
+        from storage.metadata_db.document_parts_queue import remove_document_part_from_queue
+        _add_run("r1")
         _queue("r1", "p")
-        # Leased by the real clock: the loop claims with it, so a lease from
-        # the fixed T0 would already have expired.
-        (part,) = _claim(now=datetime.utcnow())
-        sleeps = []
-
-        def fake_sleep(seconds):
-            sleeps.append(seconds)
-            assert _status("r1") == "running"
-            # the worker's result arrives: the part leaves the queue
-            from storage.metadata_db.document_parts_queue import remove_document_part_from_queue
-            remove_document_part_from_queue("r1", "p", part["lease_token"])
-
-        with patch.object(runs_route.time, "sleep", fake_sleep):
-            runs_route.run_indexing_process("r1")
-        assert sleeps == [1.0]
+        (part,) = _claim()
+        runs_route.mark_discovering_stopped("r1")
+        assert _status("r1") == "running"
+        # the worker's result is accepted: the part leaves the queue
+        remove_document_part_from_queue("r1", "p", part["lease_token"])
+        assert complete_run_if_done("r1") is True
         assert _status("r1") == "completed"
 
     def test_discovery_stop_completes_run_without_parts(self, runs_route):
@@ -367,8 +359,7 @@ class TestClaimRoute:
     def test_start_indexing_stores_the_force_flag(self, api):
         from storage.metadata_db.indexing_runs import get_force_reprocess
         _add_run("r1")
-        with patch("api.app.routes.runs.run_indexing_process"):
-            api.post("/runs/start_indexing/r1", params={"force_reprocess": True})
+        api.post("/runs/start_indexing/r1", params={"force_reprocess": True})
         assert get_force_reprocess("r1") is True
 
     def test_skipping_the_last_part_completes_the_run(self, api):

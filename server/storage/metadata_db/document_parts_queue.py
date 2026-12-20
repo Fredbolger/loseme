@@ -82,7 +82,6 @@ def add_document_part_to_queue(
 # Timestamps are UTC ISO strings in one fixed format, so they compare as text.
 # ---------------------------------------------------------------------------
 
-LOOP_LEASE_SECONDS = 600
 MAX_LEASES = 3
 
 _TS_FORMAT = "%Y-%m-%dT%H:%M:%S.%f"
@@ -151,40 +150,6 @@ def claim_document_parts(limit: int, lease_seconds: int, now: Optional[datetime]
     parts = [_part_from_row(r) for r in rows]
     parts.sort(key=lambda p: (p["created_at"], p["id"]))
     return parts
-
-
-def get_next_document_part_from_queue(run_id: str, lease_seconds: int = LOOP_LEASE_SECONDS,
-                                      now: Optional[datetime] = None) -> Optional[dict]:
-    """
-    Lease the oldest claimable part of a run for the server's indexing loop
-    (QUEUE-001). A part leased by someone else is not returned until its
-    lease expires; None when nothing is claimable.
-    """
-    now = now or _utcnow()
-    now_s = _ts(now)
-    _fail_exhausted_leases(now_s, run_id)
-    # fetch_all, not fetch_one: the statement must run to completion before
-    # the connection commits.
-    rows = fetch_all(
-        f"""
-        UPDATE document_parts_queue
-        SET state = 'leased',
-            lease_token = {_RANDOM_LEASE_ID_SQL},
-            lease_expires_at = :expires,
-            lease_count = lease_count + 1
-        WHERE id = (
-            SELECT q.id
-            FROM document_parts_queue q
-            WHERE q.run_id = :run_id AND {_CLAIMABLE}
-            ORDER BY q.created_at ASC, q.id ASC
-            LIMIT 1
-        )
-        RETURNING *
-        """,
-        {"run_id": run_id, "now": now_s, "expires": _ts(now + timedelta(seconds=lease_seconds)),
-         "max_leases": MAX_LEASES},
-    )
-    return _part_from_row(rows[0]) if rows else None
 
 
 def get_leased_part(document_part_id: str, lease_token: str) -> Optional[dict]:

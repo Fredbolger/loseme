@@ -6,7 +6,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from storage.metadata_db.document_parts_queue import add_document_part_to_queue, get_next_document_part_from_queue, get_all_document_parts_in_queue_for_run, clear_queue_for_run, get_all_document_parts_in_queue, clear_all_queues
+from storage.metadata_db.document_parts_queue import add_document_part_to_queue, get_all_document_parts_in_queue_for_run, clear_queue_for_run, get_all_document_parts_in_queue, clear_all_queues
 from api.app.part_skip import ALREADY_HANDLED, SKIPPED, queue_or_skip
 
 router = APIRouter(prefix="/queue", tags=["queue"])
@@ -47,17 +47,6 @@ def add_to_queue(request: QueueAddRequest):
         logger.debug(f"Document part {request.part.document_part_id} added to queue successfully")
         return {"status": "success"}
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/next/{run_id}", response_model=QueueGetResponse)
-def get_next_from_queue(run_id: str):
-    try:
-        part = get_next_document_part_from_queue(run_id)
-        if part:
-            return QueueGetResponse(**part)
-        else:
-            raise HTTPException(status_code=404, detail="No document parts in queue for this run_id")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -1,8 +1,7 @@
 """Replacing the chunks of a document part (NO-TICKET.embedding-leases).
 
-Shared by in-process ingestion (`routes/ingest.py`), which chunks and embeds
-the part itself, and by the results route (`routes/embedding.py`), which
-receives chunks and vectors from a worker (QUEUE-005).
+Used by the results route (`routes/embedding.py`), which receives chunks
+and vectors from a worker (QUEUE-005).
 """
 import json
 import logging
