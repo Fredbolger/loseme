@@ -16,6 +16,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from api.app.part_skip import is_unchanged
 from api.app.part_storage import replace_part_chunks
 from api.app.run_completion import complete_run_if_done
 from loseme_core.domain import EmbeddingOutput
@@ -75,19 +76,10 @@ def identity_mismatch(model: str, chunker: ChunkerIdentity) -> Optional[JSONResp
     })
 
 
-def is_unchanged(old_part: Optional[dict], part: dict) -> bool:
-    """Same rule as the skip check of ingestion: already indexed with the
-    same checksum, extractor name and extractor version (QUEUE-004)."""
-    return (
-        old_part is not None
-        and old_part.get("checksum") == part["checksum"]
-        and old_part.get("extractor_name") == part["extractor_name"]
-        and old_part.get("extractor_version") == part["extractor_version"]
-    )
-
-
 def _skip_unchanged(part: dict, force_by_run: dict) -> bool:
-    """Complete an unchanged part without handing it out; True if skipped."""
+    """Complete an unchanged part without handing it out; True if skipped.
+    The same check also runs when parts are queued (part_skip.queue_or_skip);
+    here it catches parts indexed since they were queued (QUEUE-004)."""
     run_id = part["run_id"]
     if run_id not in force_by_run:
         force_by_run[run_id] = get_force_reprocess(run_id)

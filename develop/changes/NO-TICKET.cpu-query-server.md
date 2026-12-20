@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Server without document embedding and GPU
-status: approved
+status: in-progress
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md, develop/specs/embedding-worker.md, develop/specs/search.md]
@@ -321,12 +321,39 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Skip unchanged parts when queued (Status: PENDING)
+### M1: Skip unchanged parts when queued (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] Through `POST /queue/add`, an unchanged part of a non-forced run does not enter the queue and raises the discovered and indexed counts; a changed part, or any part of a forced run, enters the queue (QUEUE-004); covered by tests
-- [ ] A Paperless scan applies the same check (QUEUE-004); covered by a test with the Paperless client mocked
-- [ ] A part queued while unchanged-but-not-yet-indexed and indexed by another run before it is claimed is skipped at the claim (QUEUE-004); covered by a test
+- [x] Through `POST /queue/add`, an unchanged part of a non-forced run does not enter the queue and raises the discovered and indexed counts; a changed part, or any part of a forced run, enters the queue (QUEUE-004); covered by tests
+- [x] A Paperless scan applies the same check (QUEUE-004); covered by a test with the Paperless client mocked
+- [x] A part queued while unchanged-but-not-yet-indexed and indexed by another run before it is claimed is skipped at the claim (QUEUE-004); covered by a test
+
+**Implementation Details:**
+- `server/api/app/part_skip.py` (new):
+  - `is_unchanged` moved here from `routes/embedding.py`, which imports it for the claim-time check.
+  - `queue_or_skip(part, run_id)` queues a part or completes it at once.
+    - An unchanged part of a non-forced run is marked processed in the run, and the discovered and indexed counts rise. Being marked keeps its chunks at the run's cleanup.
+    - A part that was already marked in this run returns "already handled", so a part discovered twice is counted once.
+- `POST /queue/add` uses it and answers `{"status": "skipped"}` for a skipped part. The client only checks the HTTP status.
+- `routes/paperless.py` (`paperless_discovery_task`) uses it too.
+  - At the end of discovery the task now calls `stop_discovery` and `complete_run_if_done`, like `POST /runs/discovering_stopped`.
+  - Before, it set `is_discovering=0` with `update_status(…, "running")`, never checked completion, and left that to the server's loop. A scan with only unchanged parts would never have completed without the loop.
+  - It also no longer resets an interrupted run to `running`.
+- Tests: `tests/test_queue_skip.py`, 9 tests through the real app (`api` fixture of `tests/test_embedding_leases.py`), in the unit list:
+  - `/queue/add` with unchanged, changed, new and forced parts;
+  - a part skipped twice in one run;
+  - an unchanged rescan that completes when discovery stops;
+  - the claim-time skip of a part indexed after queuing;
+  - two Paperless scans with a fake source: mixed parts, and unchanged parts only.
+
+  Verified non-vacuous by switching off one piece at a time; each made its tests fail:
+  - the skip at queuing (5 tests);
+  - the force flag (1);
+  - counting a re-skipped part once (1);
+  - the skip in Paperless scans (2);
+  - completion after Paperless discovery (1);
+  - the skip at claim time (3).
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 375 passed. Full suite 461 passed, 17 failed, 1 collection error; the failures are the same as before.
 
 ### M2: The server no longer embeds documents (Status: PENDING)
 

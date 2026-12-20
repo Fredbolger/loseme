@@ -486,9 +486,9 @@ def paperless_discovery_task(run_id: str, source_id: str, scope: IndexingScope):
     Background task to discover Paperless documents and add them to the queue.
     """
     from paperless_ingestion import PaperlessIngestionSource
-    from storage.metadata_db.document_parts_queue import add_document_part_to_queue
-    from storage.metadata_db.indexing_runs import increment_discovered_count, update_status
-    from storage.metadata_db.paperless_connections import get_paperless_connection
+    from api.app.part_skip import ALREADY_HANDLED, SKIPPED, queue_or_skip
+    from api.app.run_completion import complete_run_if_done
+    from storage.metadata_db.indexing_runs import stop_discovery, update_status
     import logging
     
     logger = logging.getLogger(__name__)
@@ -509,30 +509,33 @@ def paperless_discovery_task(run_id: str, source_id: str, scope: IndexingScope):
         
         # Queue each document part
         queued_count = 0
+        skipped_count = 0
         for doc in documents:
             for part in doc.parts:
                 try:
                     # Serialize scope for storage
                     scope_json = scope.serialize() if hasattr(scope, 'serialize') else {}
                     
-                    result = add_document_part_to_queue(
-                        part=part.model_dump(),
-                        run_id=run_id
-                    )
-                    
-                    if result.get("status") == "already_in_queue":
+                    # Unchanged parts are completed at once and never
+                    # enter the queue (QUEUE-004).
+                    status = queue_or_skip(part.model_dump(), run_id)
+                    if status == ALREADY_HANDLED:
                         logger.debug(f"Document part {part.document_part_id} already in queue")
+                    elif status == SKIPPED:
+                        skipped_count += 1
                     else:
                         queued_count += 1
-                        increment_discovered_count(run_id)
                         logger.debug(f"Queued document part {part.document_part_id}")
                         
                 except Exception as e:
                     logger.error(f"Error queuing document part {part.document_part_id}: {str(e)}")
         
-        # Mark discovery as complete
-        update_status(run_id, "running", is_discovering=False, is_indexing=True)
-        logger.info(f"Paperless discovery complete for run {run_id}. Queued {queued_count} document parts.")
+        # Discovery is complete; a run with nothing left to embed completes
+        # now, as after POST /runs/discovering_stopped (RUNS-002).
+        stop_discovery(run_id)
+        complete_run_if_done(run_id)
+        logger.info(f"Paperless discovery complete for run {run_id}. Queued {queued_count} document parts, "
+                    f"skipped {skipped_count} unchanged ones.")
         
     except Exception as e:
         logger.error(f"Error in Paperless discovery task for run {run_id}: {str(e)}")
