@@ -355,7 +355,7 @@ Alternatives considered:
   - the skip at claim time (3).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 375 passed. Full suite 461 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M2: The server no longer embeds documents (Status: IMPLEMENTED)
+### M2: The server no longer embeds documents (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] Starting a run with two changed parts and stopping its discovery leaves the run running, both parts pending and the vector store empty; no background task is started (RUNS-003, RUNS-002); covered by tests
@@ -407,7 +407,7 @@ Alternatives considered:
 - For sync: the ROADMAP *Later* entry "Replace the busy-poll indexing loop" (T4.3) is resolved by this change.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 380 passed. Full suite 466 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M3: CPU-only server image (Status: PENDING)
+### M3: CPU-only server image (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] `docker compose -f docker-compose.server.yml config` shows no `runtime: nvidia`, GPU reservation or `NVIDIA_*` variable (SEARCH-006); command output
