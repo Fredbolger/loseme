@@ -1,0 +1,356 @@
+---
+ticket: NO-TICKET
+title: Server without document embedding and GPU
+status: approved
+scope: python
+decision: NO-TICKET.three-tier-split
+affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md, develop/specs/embedding-worker.md, develop/specs/search.md]
+supersedes: []
+created: 2026-12-20
+---
+
+# Server without document embedding and GPU
+
+## Motivation
+NO-TICKET.three-tier-split moves document embedding to an occasionally
+running GPU machine, so the always-on server can be the Ryzen without a GPU.
+The worker exists now (NO-TICKET.gpu-embedding-worker), but the server still
+starts its own indexing loop for every run, embeds documents with it, and
+requires an NVIDIA GPU. This change is the third of the decision's four:
+the server embeds only search queries, on its CPU, and no longer needs a
+GPU.
+
+Decided with the user on 2026-12-20:
+- The server's own indexing loop is removed, not kept behind a setting. The
+  decision's CPU-fallback COULD is served by running the worker container on
+  the server against itself; there is one embedding pipeline.
+- The server image and Compose file are CPU-only.
+- Unchanged parts are skipped when they are queued, not only when a worker
+  claims them, so a rescan of an unchanged source completes while the GPU
+  machine is off.
+
+## Scope
+In scope:
+- Removing the server's indexing loop and in-process ingestion: starting or
+  resuming a run only marks it running.
+- A stop request interrupts a running run at once (today the loop does it).
+- The skip check of unchanged parts when a part is queued, for client scans
+  and the server's own Paperless scans.
+- Removing `POST /ingest/document_part` and `GET /queue/next/{run_id}`, which
+  no client calls; the latter leases a part that nobody processes.
+- A CPU-only server image (CPU build of PyTorch) and a Compose file without
+  GPU.
+- Search on the CPU with the same model, measured with the eval set.
+
+Out of scope:
+- Showing how many parts wait for embedding (NO-TICKET.pending-embedding-status).
+- Moving the server to the Ryzen; the server keeps running on the GPU machine,
+  now without using its GPU.
+- A smaller embedding model for queries; the model stays the documents'.
+- Retrying failed parts, Wake-on-LAN.
+
+## Delta
+
+### develop/specs/embedding-queue.md
+
+#### MODIFIED
+
+##### QUEUE-001: Parts are leased to one claimant at a time
+**Before:**
+A claimant asks for up to `limit` parts (1–256) for a lease of
+`lease_seconds` (30–3600). The server hands out the oldest pending parts of
+runs that are running and not asked to stop, each with a lease token and the
+time the lease expires, and with everything needed to chunk it (text,
+metadata, locators, extractor). A leased part is not handed out again while
+its lease lasts. Two claims that arrive at the same moment never receive the
+same part. The server's own indexing loop claims parts the same way.
+**Rationale:** a worker switched off mid-batch must lose nothing, and two
+claimants must never embed the same part (legacy T1.3).
+
+**Scenarios:**
+- Given a running run with pending parts P1 and P2, queued in that order
+  When a claim asks for 1 part
+  Then it receives P1 with a lease token and expiry
+  And a second claim receives P2, and a third receives nothing.
+- Given one pending part
+  When two claims arrive concurrently
+  Then exactly one of them receives the part.
+- Given a run that was asked to stop, with pending parts
+  When a claim arrives
+  Then it receives none of that run's parts.
+
+**After:**
+A claimant asks for up to `limit` parts (1–256) for a lease of
+`lease_seconds` (30–3600). The server hands out the oldest pending parts of
+runs that are running and not asked to stop, each with a lease token and the
+time the lease expires, and with everything needed to chunk it (text,
+metadata, locators, extractor). A leased part is not handed out again while
+its lease lasts. Two claims that arrive at the same moment never receive the
+same part. Claims are the only way parts leave the queue for embedding; the
+server does not embed documents itself (RUNS-003).
+**Rationale:** a worker switched off mid-batch must lose nothing, and two
+claimants must never embed the same part (legacy T1.3).
+
+**Scenarios:**
+- Given a running run with pending parts P1 and P2, queued in that order
+  When a claim asks for 1 part
+  Then it receives P1 with a lease token and expiry
+  And a second claim receives P2, and a third receives nothing.
+- Given one pending part
+  When two claims arrive concurrently
+  Then exactly one of them receives the part.
+- Given a run that was asked to stop, with pending parts
+  When a claim arrives
+  Then it receives none of that run's parts.
+
+##### QUEUE-004: Unchanged parts are not handed out
+**Before:**
+Before leasing a part, the server applies the skip check of ingestion: a
+part already indexed with the same checksum and extractor name and version
+is marked processed in its run, counted as indexed and removed from the
+queue without being handed out. In a run started with forced re-processing
+every part is handed out.
+**Rationale:** the GPU machine should only spend time on parts that need it.
+
+**Scenarios:**
+- Given part P already indexed with checksum `c1`, and queued again with checksum `c1`
+  When a claim arrives
+  Then P is not handed out, the run's indexed count rises by 1, and P leaves the queue.
+- Given the same P in a run started with forced re-processing
+  When a claim arrives
+  Then P is handed out.
+
+**After:**
+The server applies a skip check when a part is queued and again before it
+leases a part: a part already indexed with the same checksum and extractor
+name and version is marked processed in its run and counted as discovered
+and indexed. At queuing it does not enter the queue; at a claim it leaves
+the queue without being handed out (it may have been indexed since it was
+queued, e.g. by another run). In a run started with forced re-processing
+every part is queued and handed out.
+**Rationale:** the GPU machine should only spend time on parts that need it,
+and a rescan of an unchanged source completes while it is off.
+
+**Scenarios:**
+- Given part P already indexed with checksum `c1`, and a running run without forced re-processing
+  When P is queued again with checksum `c1`
+  Then P does not enter the queue, and the run's discovered and indexed counts rise by 1.
+- Given the same P in a run started with forced re-processing
+  When P is queued
+  Then P enters the queue and a claim hands it out.
+- Given P queued with checksum `c1` while not yet indexed, and then indexed with `c1` by another run
+  When a claim arrives
+  Then P is not handed out, the run's indexed count rises by 1, and P leaves the queue.
+
+### develop/specs/indexing-runs.md
+
+#### ADDED
+
+##### RUNS-003: The server does not embed documents
+Starting or resuming a run marks it running and records whether it
+re-processes unchanged parts; the server itself neither chunks nor embeds
+its parts. Its pending parts wait for an embedding worker
+(`develop/specs/embedding-worker.md`); while no worker runs, the run stays
+running. A stop request marks a running run interrupted at once, and its
+parts are not handed out until it is resumed.
+**Rationale:** the always-on server has no GPU (NO-TICKET.three-tier-split);
+documents are embedded only by workers, so there is one embedding pipeline.
+
+**Scenarios:**
+- Given a run with two changed parts queued and no worker running
+  When its discovery stops
+  Then the run stays running, both parts stay pending, and no chunks are stored.
+- Given a running run with pending parts
+  When a stop is requested
+  Then the run is interrupted and a claim receives none of its parts
+  And after it is resumed, a claim receives them.
+
+#### MODIFIED
+
+##### RUNS-002: A run completes when all its parts are done
+**Before:**
+A run completes once discovery has stopped and none of its parts is pending
+or leased; failed parts do not hold it open. Completion is checked whenever
+a part is processed, whoever processed it, and when discovery stops. On
+completion the run removes the chunks of documents that were not seen again
+in its scope, as before.
+**Rationale:** with a worker the last part may be embedded long after
+discovery ended, and not by the server's loop.
+
+**Scenarios:**
+- Given a run whose discovery has stopped, with one part leased to a worker and none pending
+  When the server's loop finds nothing to claim
+  Then the run stays running.
+- Given the same run
+  When the worker's result for that part is accepted
+  Then the run is completed.
+- Given a run with no queued parts left
+  When its discovery stops
+  Then the run is completed.
+
+**After:**
+A run completes once discovery has stopped and none of its parts is pending
+or leased; failed parts do not hold it open. Completion is checked whenever
+a part is processed or skipped, and when discovery stops. On completion the
+run removes the chunks of documents that were not seen again in its scope,
+as before.
+**Rationale:** the last part may be embedded by a worker long after
+discovery ended.
+
+**Scenarios:**
+- Given a run with one part leased to a worker and none pending
+  When its discovery stops
+  Then the run stays running.
+- Given the same run
+  When the worker's result for that part is accepted
+  Then the run is completed.
+- Given a run with no queued parts left
+  When its discovery stops
+  Then the run is completed.
+
+### develop/specs/embedding-worker.md
+
+#### MODIFIED
+
+##### WORKER-002: Worker results are reproducible
+**Before:**
+For the same part, chunker and model, the worker produces the same chunks as
+the server's own indexing: the same chunk IDs, texts, indexes and locators,
+and the same vectors. It sends only the vectors the claim response names
+(QUEUE-007).
+**Rationale:** search must not depend on which of the two embedded a part,
+and a part re-embedded by the other one replaces its chunks exactly.
+
+**Scenarios:**
+- Given part P and the `simple` chunker
+  When the worker embeds P and the server ingests P in-process
+  Then both store the same chunk IDs, texts and dense vectors.
+- Given a claim response naming `"colbert": false`
+  When the worker submits a part embedded with BGE-M3
+  Then its chunks carry no per-token vectors.
+
+**After:**
+For the same part, chunker and model, the worker always produces the same
+chunks: the same chunk IDs (derived from the part, its checksum and the
+chunk index), texts, indexes and locators, and the same vectors. It sends
+only the vectors the claim response names (QUEUE-007).
+**Rationale:** a part re-embedded by any worker replaces its chunks exactly,
+and search does not depend on which worker embedded it.
+
+**Scenarios:**
+- Given part P and the `simple` chunker
+  When two workers embed P one after the other
+  Then both store the same chunk IDs, texts and dense vectors.
+- Given a claim response naming `"colbert": false`
+  When the worker submits a part embedded with BGE-M3
+  Then its chunks carry no per-token vectors.
+
+### develop/specs/search.md
+
+#### ADDED
+
+##### SEARCH-006: Search runs without a GPU
+The server needs no GPU. It embeds each search query on its CPU with the
+configured embedding model, the model the stored document vectors were made
+with. With BGE-M3 and the storage mode `qdrant-dense-sparse`, the median
+search over the evaluation set takes less than 1 second.
+**Rationale:** the always-on server has no GPU; queries must be embedded
+with the documents' model or the vectors do not match
+(NO-TICKET.three-tier-split, NO-TICKET.vector-storage-size).
+
+**Scenarios:**
+- Given the server container started without a GPU, with BGE-M3 and `qdrant-dense-sparse`
+  When the evaluation set is run against it
+  Then hit@1/5/10 and MRR@10 equal those of the latest report, and the median latency is below 1 second.
+
+## Design
+Follows NO-TICKET.three-tier-split ("Resulting changes": cpu-query-server).
+
+- **Runs** (`server/api/app/routes/runs.py`):
+  - `run_indexing_process` is removed. `POST /runs/start_indexing/{run_id}`
+    sets the resume flag, the force flag and the status `running`;
+    `POST /runs/resume/{run_id}` the resume flag and `running`. Neither starts
+    a background task. Paperless scans call the same function.
+  - `POST /runs/request_stop/{run_id}` and `POST /runs/stop_latest/{type}`
+    set the status `interrupted` together with the stop request (as the loop
+    did when it saw the request). `stop_all` already does.
+  - The module no longer imports `torch` or the ingest route.
+- **Skip at queuing** (QUEUE-004): a function `queue_or_skip(part, run_id)`
+  next to the claim's skip check in `server/api/app/routes/embedding.py`
+  (or a small module both use): if the run is not forced and
+  `is_unchanged(old_part, part)`, mark the part processed, raise the
+  discovered and indexed counts and return `skipped`; otherwise queue it as
+  today. `POST /queue/add` and the Paperless scan (`routes/paperless.py`) use
+  it. Completion stays with `POST /runs/discovering_stopped` (RUNS-002).
+- **Removed code**: `server/api/app/routes/ingest.py` (route and module; its
+  shared part, `replace_part_chunks`, stays in `part_storage.py` for the
+  results route), `GET /queue/next/{run_id}`, and
+  `get_next_document_part_from_queue` with `LOOP_LEASE_SECONDS`.
+- **Image and Compose**: `server/Dockerfile` installs `torch` alone from the
+  PyTorch CPU index (`https://download.pytorch.org/whl/cpu`), without
+  `torchvision` and `torchaudio`, which nothing imports; this probably also
+  resolves the *Later* entry "Server image: torchvision does not match
+  torch". `docker-compose.server.yml` loses `runtime: nvidia`, the GPU
+  reservation and the `NVIDIA_*` variables; `.env.server.example` sets
+  `LOSEME_USE_CUDA=false`. `run_completion._empty_cuda_cache` stays harmless
+  and is removed with the torch import.
+- **Tests**: tests of removed code are moved, not dropped:
+  - the two T1.3 race tests in `tests/test_queue.py` call
+    `claim_document_parts` instead of the removed function;
+  - `tests/test_ingest_skip_logic.py` and the ingest tests of
+    `tests/test_api_integration.py` become tests of the skip at queuing
+    through `POST /queue/add`;
+  - the loop tests in `tests/test_embedding_leases.py` (`runs_route`) are
+    replaced by RUNS-002/RUNS-003 tests without a loop;
+  - the in-process comparison in `tests/test_embedding_worker.py` compares
+    two worker runs;
+  - search tests that fed documents through `/ingest/document_part` feed them
+    through claim and results.
+- **Spec wording**: `sync` also rewords the Purpose of
+  `develop/specs/embedding-queue.md` ("handed out to embedding workers"),
+  which names the removed loop.
+
+Alternatives considered:
+- Keeping the loop behind a setting as a built-in CPU fallback: two embedding
+  paths to keep equal; running the worker container on the server gives the
+  same fallback with one path (user, 2026-12-20).
+- A CPU image plus an optional GPU override file: no current need; the GPU
+  machine's role is the worker (user, 2026-12-20).
+- Skipping only at claim time: rescans of unchanged sources would stay
+  running until the GPU machine runs (user, 2026-12-20).
+
+## Milestones
+
+### M1: Skip unchanged parts when queued (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] Through `POST /queue/add`, an unchanged part of a non-forced run does not enter the queue and raises the discovered and indexed counts; a changed part, or any part of a forced run, enters the queue (QUEUE-004); covered by tests
+- [ ] A Paperless scan applies the same check (QUEUE-004); covered by a test with the Paperless client mocked
+- [ ] A part queued while unchanged-but-not-yet-indexed and indexed by another run before it is claimed is skipped at the claim (QUEUE-004); covered by a test
+
+### M2: The server no longer embeds documents (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] Starting a run with two changed parts and stopping its discovery leaves the run running, both parts pending and the vector store empty; no background task is started (RUNS-003, RUNS-002); covered by tests
+- [ ] A stop request interrupts a running run at once; claims skip its parts until it is resumed, then hand them out (RUNS-003, QUEUE-001); covered by a test
+- [ ] `POST /ingest/document_part` and `GET /queue/next/{run_id}` answer 404, and `server/api/app/routes/ingest.py` and `get_next_document_part_from_queue` are gone (RUNS-003, QUEUE-001); covered by a test and `grep`
+- [ ] The T1.3 race tests pass against `claim_document_parts`; the moved skip, loop and comparison tests pass (QUEUE-001, WORKER-002); listed in the Implementation Details
+
+### M3: CPU-only server image (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] `docker compose -f docker-compose.server.yml config` shows no `runtime: nvidia`, GPU reservation or `NVIDIA_*` variable (SEARCH-006); command output
+- [ ] The server image builds with the CPU build of PyTorch, `torch.cuda.is_available()` is false in it, and `import sentence_transformers` works (SEARCH-006) (manual)
+- [ ] README describes the server as CPU-only, with documents embedded by the worker (SEARCH-006, RUNS-003); checked by reading it
+
+### M4: Search and indexing on the CPU server (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] With the CPU-only server on the GPU machine, `python -m scripts.eval_search` shows unchanged hit@1/5/10 and MRR@10 against the latest report and a median latency below 1 second (SEARCH-006) (manual)
+- [ ] A scan of a filesystem source with new documents, with the worker running, completes, and the documents are found by search (RUNS-003, RUNS-002) (manual)
+- [ ] A rescan of the same source without force and without a worker running completes (QUEUE-004) (manual)
+
+## Follow-ups
+
+## Open questions
+- None; the three design choices were decided with the user on 2026-12-20.
