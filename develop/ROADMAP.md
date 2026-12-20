@@ -104,6 +104,18 @@ Deleting a run leaves its queued parts, with their full text, in
 them with the run, and clean up existing orphans once.
 Source: NO-TICKET.embedding-leases (Follow-ups)
 
+### Orphaned chunks of re-indexed parts
+Until NO-TICKET.embedding-leases M3, re-indexing a changed part never deleted
+its old chunks from Qdrant. Find them with `server/api/app/audit_orphan_chunks.py`
+and clean them up once on the GPU machine.
+Source: NO-TICKET.embedding-leases (Follow-ups)
+
+### Changed parts keep their first checksum
+`upsert_document_part` does not update `checksum` (nor `source_type`,
+`source_instance_id`, `device_id`, `created_at`) of an existing part, so a
+changed part looks changed again and is re-embedded on every scan.
+Source: NO-TICKET.embedding-leases (Follow-ups)
+
 ### Scan dialog reappears in the web client
 After "Scan" on the Sources tab, the re-index dialog kept reappearing after a
 choice, although only one run per choice reached the server. Not reproduced

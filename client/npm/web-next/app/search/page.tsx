@@ -21,6 +21,7 @@ import { ChatInputBar } from '@/components/search/ChatInputBar';
 import { WelcomeScreen } from '@/components/search/WelcomeScreen';
 import { SourcesPanel } from '@/components/search/SourcesPanel';
 import type { ChatMessage as ChatMessageType, SourceRef } from '@/lib/types';
+import { newId } from '@/lib/new-id';
 
 export default function SearchPage() {
   const queryClient = useQueryClient();
@@ -92,7 +93,7 @@ export default function SearchPage() {
     abort();
     setDraft('');
     const userMsg: ChatMessageType = {
-      id: crypto.randomUUID(),
+      id: newId(),
       role: 'user',
       content: query,
       created_at: new Date().toISOString(),
@@ -131,7 +132,7 @@ export default function SearchPage() {
       if (store.searchMode === 'search') {
         // Search-only mode: no LLM call, just report what was found.
         const assistantMsg: ChatMessageType = {
-          id: crypto.randomUUID(),
+          id: newId(),
           role: 'assistant',
           content: `Found ${merged.length} relevant document${merged.length !== 1 ? 's' : ''}.`,
           sources: sourcesToStore,
@@ -153,7 +154,7 @@ export default function SearchPage() {
       } else {
         // Hybrid mode: stream the LLM answer token by token.
         const context = buildLLMContext(merged, enriched, store.messages.map((m) => ({ role: m.role, content: m.content })));
-        const assistantId = crypto.randomUUID();
+        const assistantId = newId();
         store.setStreaming(assistantId, '');
 
         await stream(
@@ -197,7 +198,7 @@ export default function SearchPage() {
     } catch (e) {
       toast.error((e as Error).message || 'Search failed');
       store.addMessage({
-        id: crypto.randomUUID(),
+        id: newId(),
         role: 'assistant',
         content: `❌ Error: ${(e as Error).message}`,
         created_at: new Date().toISOString(),
