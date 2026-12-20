@@ -225,18 +225,49 @@ Alternatives considered:
 - Tests: 2 new in `tests/test_embedding_leases.py`: dense-sparse with a part handed out, and hybrid without parts (dense size 8 from the test's dummy provider). Both failed before the change (`KeyError: 'vectors'`).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 354 passed. Full suite 440 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M2: Worker loop (Status: IMPLEMENTING)
+### M2: Worker loop (Status: IMPLEMENTED)
 The worker as a library and `python -m worker`, tested against the real app
 through FastAPI's test client, with the dummy embedding provider and the
 `simple` chunker.
 
 **Acceptance Criteria:**
-- [ ] Against the real app, the worker drains a run with three pending parts in batches of 2: all parts are stored, leave the queue, and the run completes once its discovery has stopped (WORKER-001); covered by a test in `tests/test_embedding_worker.py`
-- [ ] A part embedded by the worker and the same part ingested in-process store the same chunk IDs, texts, indexes, locators and dense vectors (WORKER-002); covered by a test
-- [ ] With a claim response naming `"colbert": false`, submitted chunks carry no per-token vectors even if the provider returns them (WORKER-002); covered by a test
-- [ ] A part is submitted before the next part of the batch is chunked, so stopping after the first part leaves the second leased and the first stored (WORKER-001); covered by a test
-- [ ] Unreachable server and server errors lead to growing waits up to 5 minutes without exiting; a 409 logs both identities and waits 5 minutes; a part whose embedding fails is not submitted while the next one is; refused parts are logged with their reason (WORKER-003); covered by tests with a fake transport and a recorded sleep
-- [ ] The worker reads its configuration from the environment variables of the Design, with the stated defaults (WORKER-004); covered by a test
+- [x] Against the real app, the worker drains a run with three pending parts in batches of 2: all parts are stored, leave the queue, and the run completes once its discovery has stopped (WORKER-001); covered by a test in `tests/test_embedding_worker.py`
+- [x] A part embedded by the worker and the same part ingested in-process store the same chunk IDs, texts, indexes, locators and dense vectors (WORKER-002); covered by a test
+- [x] With a claim response naming `"colbert": false`, submitted chunks carry no per-token vectors even if the provider returns them (WORKER-002); covered by a test
+- [x] A part is submitted before the next part of the batch is chunked, so stopping after the first part leaves the second leased and the first stored (WORKER-001); covered by a test
+- [x] Unreachable server and server errors lead to growing waits up to 5 minutes without exiting; a 409 logs both identities and waits 5 minutes; a part whose embedding fails is not submitted while the next one is; refused parts are logged with their reason (WORKER-003); covered by tests with a fake transport and a recorded sleep
+- [x] The worker reads its configuration from the environment variables of the Design, with the stated defaults (WORKER-004); covered by a test
+
+**Implementation Details:**
+- `server/worker/` (new package, entry point `python -m worker [--once]`):
+  - `config.py`: `WorkerConfig.from_env()` reads the variables of the Design; model, chunker and CUDA come from `loseme_core.config` as for the server.
+  - `client.py`: `EmbeddingClient` over an `httpx.Client`. A 409 raises `IdentityRefused` with the server's identity. Connection errors and any other non-200 answer raise `ServerUnavailable` (also 401 and 422, which point to a configuration error; the log shows the status and body).
+  - `loop.py`:
+    - `Worker.embed_part` builds a `DocumentPart` from the claimed fields and makes one `embed_document` call per chunk, as ingestion does.
+    - `to_result_chunk` keeps only the vectors the claim names (QUEUE-007) and turns numpy values into plain JSON values; sparse token IDs become strings.
+    - `run_once` submits each part right after embedding it. `run` loops with the waits of WORKER-001 and WORKER-003: 5, 10, 20, … s up to 300 s while the server is unavailable, starting over after a successful claim; 300 s after a 409; the poll interval when a claim returns no parts.
+  - `__main__.py` builds chunker and provider through `wiring` and identifies the worker as the server does (`LOSEME_EMBEDDING_MODEL`, chunker name and version).
+- Deviation: a failure while submitting (server gone mid-batch) is treated like an unavailable server, so the rest of the batch is left to its leases. The spec did not say; this keeps the loop simple and loses nothing.
+- Tests: `tests/test_embedding_worker.py`, 12 tests, in the unit list of `run_tests.sh`.
+  - WORKER-001 and WORKER-002 run against the real app through FastAPI's test client, reusing the `api` fixture of `tests/test_embedding_leases.py`:
+    - a run of three parts drained in batches of 2, then completed;
+    - the order chunk p1 → submit p1, with the worker stopped after that: p1 stored, p2 still leased;
+    - the same part through the worker and through `ingest_document_part` (with patched store, chunker and provider): identical chunk IDs, texts, indexes, locators, metadata and dense vectors.
+  - Vector selection: a provider returning dense, sparse and per-token vectors as numpy values.
+  - WORKER-003 uses `httpx.MockTransport` and a recording sleep: connection error, HTTP 500, start-over after success, 409 with both chunkers in the log, a failing part skipped, a refusal logged.
+  - WORKER-004: defaults, values from the environment, API key header.
+  - Verified non-vacuous by switching off one behavior at a time; each made its tests fail:
+    - per-part submission;
+    - same chunk metadata;
+    - per-token vectors only when named;
+    - growing waits;
+    - waits starting over;
+    - the 409 wait;
+    - skipping a failing part;
+    - logging refusals;
+    - sending the API key;
+    - the idle poll.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 366 passed. Full suite 452 passed, 17 failed, 1 collection error; the failures are the same as before.
 
 ### M3: Worker image and Compose file (Status: PENDING)
 

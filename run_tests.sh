@@ -45,6 +45,7 @@ UNIT_FILES="
   tests/test_search_eval.py
   tests/test_search_dedup.py
   tests/test_embedding_leases.py
+  tests/test_embedding_worker.py
   tests/test_paperless_filters.py
 "
 
