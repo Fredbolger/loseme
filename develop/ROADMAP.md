@@ -56,16 +56,18 @@ embeds only queries and holds new documents; a GPU machine that is switched
 on occasionally embeds the backlog in bulk. Decided in
 NO-TICKET.three-tier-split (option A: the GPU worker pulls leased batches
 over the server API); the storage side is done (NO-TICKET.vector-storage-size,
-dense + sparse only). Next: `refine` its four changes, in order
-embedding-leases → gpu-embedding-worker → cpu-query-server →
-pending-embedding-status.
+dense + sparse only). Its first change is done
+(NO-TICKET.embedding-leases: leased queue, `POST /embedding/claim` and
+`/embedding/results`). Next: `refine` the remaining three, in order
+gpu-embedding-worker → cpu-query-server → pending-embedding-status.
 Source: Ben, 2026-12-06 (`develop/VISION.md`)
 
 ### Correctness bugs in queue, runs and rescan
-Queue claim race (two workers get the same row, T1.3), `clear_queue` calls
-the wrong function (T1.4), rescans share the literal run id `reindexing_run`
-(T1.5), blocking `httpx.get` inside the async rescan route (T1.6). The
-regression tests in `tests/test_queue.py` currently fail on purpose.
+`clear_queue` calls the wrong function (T1.4), rescans share the literal run
+id `reindexing_run` (T1.5), blocking `httpx.get` inside the async rescan
+route (T1.6). Their regression tests in `tests/test_queue.py` currently fail
+on purpose. (The queue claim race, T1.3, was fixed by
+NO-TICKET.embedding-leases.)
 Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 1)
 
 ### Missing imports in core filesystem model

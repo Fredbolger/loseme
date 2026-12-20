@@ -54,9 +54,11 @@ A change to any input produces a new ID, triggering re-indexing and stale vector
 
 **Multi-device awareness.** The same file on two devices gets separate embeddings, tracked by `device_id`. This prevents duplicates without requiring a shared filesystem.
 
-**Resumable indexing.** Runs have a status (`running → completed / interrupted / failed`) plus an `is_discovering` flag that is cleared once file discovery has finished; a run only completes after discovery has stopped and its queue is drained. Interrupted runs resume without reprocessing already-indexed documents.
+**Resumable indexing.** Runs have a status (`running → completed / interrupted / failed`) plus an `is_discovering` flag that is cleared once file discovery has finished; a run only completes after discovery has stopped and none of its queued parts is pending or leased. Interrupted runs resume without reprocessing already-indexed documents.
 
-**Skip-on-reingest.** A document part is skipped if its checksum, extractor name/version, and chunker name/version are all unchanged since the last run.
+**Leased embedding queue.** Queued document parts are leased, so the server's own indexing loop and external embedding workers can share one queue without embedding a part twice. A worker leases a batch with `POST /embedding/claim` and sends chunks and vectors back with `POST /embedding/results`; both require the server's embedding model and chunker. A lease that expires returns the part to the queue; after three expired leases the part is marked failed. Requirements: `develop/specs/embedding-queue.md`.
+
+**Skip-on-reingest.** A document part is skipped if its checksum and extractor name/version are unchanged since the last run, unless the run was started with forced re-processing.
 
 ---
 

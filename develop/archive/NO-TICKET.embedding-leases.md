@@ -1,12 +1,13 @@
 ---
 ticket: NO-TICKET
 title: Leased embedding queue with claim and results API
-status: implemented
+status: archived
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md]
 supersedes: []
 created: 2026-12-20
+archived: 2026-12-20
 ---
 
 # Leased embedding queue with claim and results API
