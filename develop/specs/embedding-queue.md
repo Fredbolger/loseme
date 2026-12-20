@@ -102,5 +102,60 @@ overwrite the work of the worker that holds it now.
   When a result for P has chunks without sparse vectors
   Then P is refused and stays leased.
 
+### QUEUE-006: Worker protocol
+The server offers embedding workers the following routes and formats, the
+contract of QUEUE-001 to QUEUE-005. Both routes need the
+`X-API-Key` header like every API route (401 without it).
+
+```
+POST /embedding/claim
+  {"model": "bge-m3", "chunker": {"name": "semantic", "version": "1.0"},
+   "limit": 16,            # 1–256, default 16
+   "lease_seconds": 600}   # 30–3600, default 600
+→ 200 {"parts": [{"document_part_id", "lease_token", "lease_expires_at",
+        "run_id", "text", "checksum", "source_type", "source_instance_id",
+        "device_id", "source_path", "unit_locator", "content_type",
+        "extractor_name", "extractor_version",
+        "metadata_json": {...}, "scope_json": {...},
+        "created_at", "updated_at"}]}
+  # "parts" is empty when nothing is claimable
+→ 409 {"detail": "...", "server": {"model": ..., "chunker": {"name": ..., "version": ...}}}
+→ 422 for values outside the bounds
+
+POST /embedding/results
+  {"model": ..., "chunker": {...},
+   "parts": [                       # at most 256
+     {"document_part_id", "lease_token",
+      "chunks": [{"id", "text", "index",   # index ≥ 0
+                  "unit_locator", "metadata": {...},
+                  "dense": [float, ...],
+                  "sparse": {"<token id>": weight, ...} | null,
+                  "colbert": [[float, ...], ...] | null}]}]}
+→ 200 {"accepted": ["<document_part_id>", ...],
+       "refused": [{"document_part_id", "reason"}]}
+→ 409 as for a claim; nothing is stored
+```
+
+- `lease_expires_at` is a UTC time without zone, `YYYY-MM-DDTHH:MM:SS.ffffff`.
+- Sparse token IDs are JSON object keys, so they are digit strings.
+- Refusal reasons include `stale lease token`, `chunk <id>: dense vector
+  missing`, `chunk <id>: dense size <n>, expected <m>`, `chunk <id>: sparse
+  vector missing`, `chunk <id>: per-token vectors missing` and `storage
+  error: …`. A refused part stays leased to the worker until its lease
+  expires, so the worker may resend it.
+- A chunk's source type, path, device and part ID are taken from the queued
+  part, not from the worker.
+
+**Rationale:** the GPU worker (NO-TICKET.gpu-embedding-worker) is built
+against this contract.
+
+**Scenarios:**
+- Given a server with an API key configured
+  When a claim or a result is sent without the `X-API-Key` header
+  Then the server answers 401.
+- Given part P leased with token T under `qdrant-dense-sparse`
+  When a result for P with token T sends chunk D1 with an 8-value dense vector and the sparse vector `{"17": 0.4}`
+  Then the response is `{"accepted": [], "refused": [{"document_part_id": "P", "reason": "chunk D1: dense size 8, expected 1024"}]}`.
+
 ## History
-- NO-TICKET.embedding-leases: Leased embedding queue with claim and results API (QUEUE-001, QUEUE-002, QUEUE-003, QUEUE-004, QUEUE-005)
+- NO-TICKET.embedding-leases: Leased embedding queue with claim and results API (QUEUE-001, QUEUE-002, QUEUE-003, QUEUE-004, QUEUE-005; QUEUE-006 promoted from its Design and Implementation Details at sync)
