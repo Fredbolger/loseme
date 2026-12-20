@@ -332,7 +332,7 @@ run completion use them. No new routes yet.
   Verified non-vacuous: with the identity check and the skip check disabled, 5 tests fail (the 3 mismatch tests and 2 skip tests).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 341 passed. Full suite 427 passed, 17 failed, 1 collection error; the failures are the same as after M1.
 
-### M3: Results API (Status: IMPLEMENTED)
+### M3: Results API (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] A result with a current token replaces the part's previous chunks in the vector store, marks the part processed with the new chunk IDs, raises the indexed count and dequeues it (QUEUE-005); covered by a test against an in-memory vector store
@@ -370,14 +370,18 @@ run completion use them. No new routes yet.
 - `test_loop_waits_for_leased_part_then_completes` (M1) now leases by the real clock. With a lease from the fixed test time it began to fail once the real clock passed that time plus 10 minutes, because the loop claims by the real clock.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 352 passed. Full suite 438 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M4: Indexing still works on the GPU machine (Status: PENDING)
+### M4: Indexing still works on the GPU machine (Status: PARTIALLY_DONE)
 No worker exists yet, so the server's own loop does all the work, now through
 leases.
 
 **Acceptance Criteria:**
 - [ ] A scan of a filesystem source on the GPU machine completes, and its new documents are found by search (manual)
-- [ ] A forced rescan of a small source completes, and the run's indexed count equals its discovered count (manual)
-- [ ] A claim with `curl` against the running server, with a wrong model name, is answered 409 with the server's model and chunker (manual)
+- [x] A forced rescan of a small source completes, and the run's indexed count equals its discovered count (manual) — user, 2026-12-20: a forced rescan of a filesystem source indexed as many documents as it discovered
+- [x] A claim with `curl` against the running server, with a wrong model name, is answered 409 with the server's model and chunker (manual) — user, 2026-12-20: answered with `bge-m3`, chunker `semantic` 1.0
+
+**Implementation Details:**
+- No code: manual checks on the GPU machine with M3 deployed (commit `706d562`), by the user on 2026-12-20.
+- Open: a scan of a filesystem source with new documents, which must then be found by search.
 
 ## Follow-ups
 - The queue keeps rows of deleted runs: on the GPU machine about 5,230 of 5,553 queued rows (with their full text) belonged to runs that no longer exist, plus one row of the old shared `reindexing_run` (T1.5). They are never handed out, but they take up space. Delete queue rows with a run deletion, and clean up existing orphans once.
