@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks
 from storage.metadata_db.indexing_runs import (create_run, load_latest_run_by_type, request_stop,
 show_runs, increment_discovered_count, load_latest_interrupted, load_run_by_id, stop_indexing,
-update_status, stop_discovery, set_run_resume, StoredScope)
+update_status, stop_discovery, set_run_resume, set_force_reprocess, StoredScope)
 from storage.metadata_db.document_parts_queue import get_next_document_part_from_queue, remove_document_part_from_queue
 from api.app.routes.ingest import ingest_document_part, IngestDocumentPartRequest
 from api.app.run_completion import cleanup_run, complete_run_if_done, run_is_done
@@ -176,6 +176,7 @@ def mark_run_interrupted(run_id: str):
 def start_indexing_run(run_id: str, background_tasks: BackgroundTasks, force_reprocess: bool = False):
     logger.info(f"Starting indexing process for run {run_id}")
     set_run_resume(run_id)
+    set_force_reprocess(run_id, force_reprocess)  # for claims by workers (QUEUE-004)
     update_status(run_id, "running")
     # Create a background task to run the indexing process
     background_tasks.add_task(run_indexing_process, run_id, force_reprocess)

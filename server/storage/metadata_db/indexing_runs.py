@@ -375,6 +375,20 @@ def set_run_resume(run_id: str) -> None:
         (_now(), run_id)
     )
 
+def set_force_reprocess(run_id: str, force_reprocess: bool) -> None:
+    """Remember whether the run re-processes unchanged parts, so the skip
+    check at claim time honours it (QUEUE-004)."""
+    execute(
+        "UPDATE indexing_runs SET force_reprocess = ?, updated_at = ? WHERE id = ?",
+        (1 if force_reprocess else 0, _now(), run_id),
+    )
+
+
+def get_force_reprocess(run_id: str) -> bool:
+    row = fetch_one("SELECT force_reprocess FROM indexing_runs WHERE id = ?", (run_id,))
+    return bool(row[0]) if row is not None else False
+
+
 def increment_discovered_count(run_id: str, count: int = 1) -> None:
     # Check if the document has already been discovered in this run
 

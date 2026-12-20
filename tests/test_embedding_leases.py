@@ -251,3 +251,129 @@ def test_migration_014_adds_lease_columns_to_existing_rows(tmp_path):
     row = conn.execute("SELECT * FROM document_parts_queue").fetchone()
     assert (row["state"], row["lease_token"], row["lease_expires_at"], row["lease_count"]) == ("pending", None, None, 0)
     assert conn.execute("SELECT force_reprocess FROM indexing_runs").fetchone()[0] == 0
+
+
+# --- M2: POST /embedding/claim (QUEUE-001, QUEUE-003, QUEUE-004) -------------
+
+SERVER = {"model": "bge-m3", "chunker": {"name": "simple", "version": "1.0"}}
+CLAIM = {"model": "bge-m3", "chunker": {"name": "simple", "version": "1.0"}}
+
+
+@pytest.fixture
+def api(db):
+    """The full app through FastAPI's test client, model builders patched
+    (as in test_api_integration.py); the server identity is fixed."""
+    from fastapi.testclient import TestClient
+    from pipeline.embeddings.dummy import DummyEmbeddingProvider
+    from storage.vector_db.in_memory import InMemoryVectorStore
+    embedder = DummyEmbeddingProvider(dimension=8)
+    with patch("storage.vector_db.runtime.get_vector_store", return_value=InMemoryVectorStore(dimension=8)), \
+         patch("storage.vector_db.runtime.get_embedding_provider", return_value=embedder), \
+         patch("wiring.build_embedding_provider", return_value=embedder):
+        from api.app.main import app
+        with patch("api.app.routes.embedding.server_identity", return_value=SERVER):
+            yield TestClient(app)
+
+
+def _index_part(part_id, checksum):
+    """A document part that is already indexed (row in document_parts)."""
+    from storage.metadata_db.db import execute
+    execute(
+        "INSERT INTO document_parts (document_part_id, checksum, source_type, source_instance_id, "
+        "device_id, source_path, metadata_json, extractor_name, extractor_version, created_at, updated_at) "
+        "VALUES (?, ?, 'filesystem', 'src', 'dev', ?, '{}', 'plaintext', '1.0', ?, ?)",
+        (part_id, checksum, f"/data/{part_id}.txt", T0.isoformat(), T0.isoformat()),
+    )
+
+
+def _indexed_count(run_id):
+    from storage.metadata_db.indexing_runs import load_run_by_id
+    return load_run_by_id(run_id).indexed_document_count
+
+
+class TestClaimRoute:
+
+    def test_returns_leased_parts_with_all_fields(self, api):
+        _add_run("r1")
+        _queue("r1", "p1", minute=0)
+        _queue("r1", "p2", minute=1)
+        resp = api.post("/embedding/claim", json={**CLAIM, "limit": 1, "lease_seconds": 60})
+        assert resp.status_code == 200
+        (part,) = resp.json()["parts"]
+        assert part["document_part_id"] == "p1" and part["run_id"] == "r1"
+        assert part["lease_token"] and part["lease_expires_at"]
+        assert part["text"] == "text of p1"
+        assert part["metadata_json"] == {"k": "v"}
+        assert part["scope_json"] == {"type": "filesystem"}
+        for key in ("checksum", "source_type", "source_instance_id", "device_id", "source_path",
+                    "unit_locator", "content_type", "extractor_name", "extractor_version",
+                    "created_at", "updated_at"):
+            assert part[key] is not None, key
+        again = api.post("/embedding/claim", json={**CLAIM, "limit": 5}).json()["parts"]
+        assert [p["document_part_id"] for p in again] == ["p2"]
+
+    def test_limit_and_lease_bounds_are_validated(self, api):
+        assert api.post("/embedding/claim", json={**CLAIM, "limit": 0}).status_code == 422
+        assert api.post("/embedding/claim", json={**CLAIM, "limit": 257}).status_code == 422
+        assert api.post("/embedding/claim", json={**CLAIM, "lease_seconds": 29}).status_code == 422
+        assert api.post("/embedding/claim", json={**CLAIM, "lease_seconds": 3601}).status_code == 422
+
+    @pytest.mark.parametrize("change", [
+        {"model": "nomic"},
+        {"chunker": {"name": "semantic", "version": "1.0"}},
+        {"chunker": {"name": "simple", "version": "2.0"}},
+    ])
+    def test_model_or_chunker_mismatch_is_409_and_leases_nothing(self, api, change):
+        _add_run("r1")
+        _queue("r1", "p1")
+        resp = api.post("/embedding/claim", json={**CLAIM, **change})
+        assert resp.status_code == 409
+        assert resp.json()["server"] == SERVER
+        assert _rows()["p1"]["state"] == "pending"
+
+    def test_unchanged_indexed_part_is_skipped(self, api):
+        _add_run("r1")
+        _index_part("p1", "c-p1")   # same checksum and extractor as queued
+        _queue("r1", "p1", minute=0)
+        _queue("r1", "p2", minute=1)
+        parts = api.post("/embedding/claim", json={**CLAIM, "limit": 1}).json()["parts"]
+        assert [p["document_part_id"] for p in parts] == ["p2"]  # p1 skipped, limit refilled
+        assert "p1" not in _rows()
+        assert _indexed_count("r1") == 1
+
+    def test_changed_part_is_handed_out(self, api):
+        _add_run("r1")
+        _index_part("p1", "old-checksum")
+        _queue("r1", "p1")
+        parts = api.post("/embedding/claim", json=CLAIM).json()["parts"]
+        assert [p["document_part_id"] for p in parts] == ["p1"]
+
+    def test_forced_run_hands_out_unchanged_part(self, api):
+        from storage.metadata_db.indexing_runs import set_force_reprocess
+        _add_run("r1")
+        set_force_reprocess("r1", True)
+        _index_part("p1", "c-p1")
+        _queue("r1", "p1")
+        parts = api.post("/embedding/claim", json=CLAIM).json()["parts"]
+        assert [p["document_part_id"] for p in parts] == ["p1"]
+        assert _indexed_count("r1") == 0
+
+    def test_start_indexing_stores_the_force_flag(self, api):
+        from storage.metadata_db.indexing_runs import get_force_reprocess
+        _add_run("r1")
+        with patch("api.app.routes.runs.run_indexing_process"):
+            api.post("/runs/start_indexing/r1", params={"force_reprocess": True})
+        assert get_force_reprocess("r1") is True
+
+    def test_skipping_the_last_part_completes_the_run(self, api):
+        _add_run("r1", is_discovering=0)
+        _index_part("p1", "c-p1")
+        _queue("r1", "p1")
+        assert api.post("/embedding/claim", json=CLAIM).json()["parts"] == []
+        assert _status("r1") == "completed"
+
+    def test_claim_requires_the_api_key(self, api):
+        with patch("api.app.core.auth._API_KEY", "secret-for-test"):
+            assert api.post("/embedding/claim", json=CLAIM).status_code == 401
+            ok = api.post("/embedding/claim", json=CLAIM, headers={"X-API-Key": "secret-for-test"})
+            assert ok.status_code == 200

@@ -302,13 +302,35 @@ run completion use them. No new routes yet.
     The T1.4 and T1.5 tests still fail on purpose; they are out of scope.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 330 passed. Full suite 416 passed, 17 failed, 1 collection error. Before this change there were 19 failures; the two fewer are the T1.3 tests, and the other failures are the same as before.
 
-### M2: Claim API (Status: PENDING)
+### M2: Claim API (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `POST /embedding/claim` returns up to `limit` parts with token, expiry and all fields needed for chunking (QUEUE-001); covered by a test in `tests/test_embedding_leases.py` through FastAPI's test client
-- [ ] A claim with a different model or chunker name or version is answered 409 with the server's values, and no part is leased (QUEUE-003); covered by a test
-- [ ] An unchanged, already indexed part is not handed out, counts as indexed and leaves the queue; in a run started with forced re-processing it is handed out (QUEUE-004); covered by tests
-- [ ] Without the API key the claim is answered 401; covered by a test
+- [x] `POST /embedding/claim` returns up to `limit` parts with token, expiry and all fields needed for chunking (QUEUE-001); covered by a test in `tests/test_embedding_leases.py` through FastAPI's test client
+- [x] A claim with a different model or chunker name or version is answered 409 with the server's values, and no part is leased (QUEUE-003); covered by a test
+- [x] An unchanged, already indexed part is not handed out, counts as indexed and leaves the queue; in a run started with forced re-processing it is handed out (QUEUE-004); covered by tests
+- [x] Without the API key the claim is answered 401; covered by a test
+
+**Implementation Details:**
+- `server/api/app/routes/embedding.py` (new router, registered in `routes/__init__.py` and `main.py`):
+  - `POST /embedding/claim`. `limit` 1–256 (default 16) and `lease_seconds` 30–3600 (default 600) are validated by the request model (422 outside).
+  - Parts are returned with the fields of the Design; `scope_json` is parsed into an object.
+  - `server_identity()` gives the model (`LOSEME_EMBEDDING_MODEL`) and the name and version of `build_chunker()`. It is cached, because building the semantic chunker loads the model.
+  - `identity_mismatch()` builds the 409 and will be reused by the results route (M3).
+- Skip check (QUEUE-004):
+  - `is_unchanged()` repeats the ingestion rule (same checksum, extractor name and version; the chunker is not compared, as the loop calls ingestion with `ignore_chunker_mismatch=True`). `ingest_document_part` itself is unchanged; M3 shares more of it.
+  - Unchanged parts of non-forced runs are marked processed, counted, dequeued with their lease token, and the run is checked for completion (RUNS-002). The claim then takes further parts until `limit` is reached.
+- `indexing_runs.set_force_reprocess` / `get_force_reprocess`; `POST /runs/start_indexing/{run_id}` stores the flag (column from migration 014). Paperless scans go through the same function. `POST /runs/resume/{run_id}` keeps the stored flag; its loop still runs without force, as before.
+- Tests: 11 new in `tests/test_embedding_leases.py`, using the full app with the model builders patched:
+  - fields and order;
+  - the bounds of `limit` and `lease_seconds`;
+  - three kinds of mismatch;
+  - skip, changed part, forced run;
+  - `start_indexing` stores the flag;
+  - skipping the last part completes the run;
+  - 401 without the key.
+
+  Verified non-vacuous: with the identity check and the skip check disabled, 5 tests fail (the 3 mismatch tests and 2 skip tests).
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 341 passed. Full suite 427 passed, 17 failed, 1 collection error; the failures are the same as after M1.
 
 ### M3: Results API (Status: PENDING)
 
