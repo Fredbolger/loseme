@@ -269,11 +269,11 @@ through FastAPI's test client, with the dummy embedding provider and the
     - the idle poll.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 366 passed. Full suite 452 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M3: Worker image and Compose file (Status: PARTIALLY_DONE)
+### M3: Worker image and Compose file (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `docker compose -f docker-compose.worker.yml config` succeeds with `.env.worker.example` copied to `.env.worker` (WORKER-004); command output
-- [ ] The worker image contains no `api/`, `storage/` or `preview/` code, and `python -m worker --help` (or a start without a reachable server) runs in it without import errors (WORKER-004); checked by `docker build` and `docker run` on the GPU machine (manual)
+- [x] The worker image contains no `api/`, `storage/` or `preview/` code, and `python -m worker --help` (or a start without a reachable server) runs in it without import errors (WORKER-004); checked by `docker build` and `docker run` on the GPU machine (manual) — user, 2026-12-20: `/app` holds `pipeline`, `requirements-worker.txt`, `wiring.py`, `worker`
 - [x] README has a section "GPU embedding worker" with setup and configuration (WORKER-004); checked by reading it
 
 **Implementation Details:**
@@ -291,9 +291,9 @@ through FastAPI's test client, with the dummy embedding provider and the
   - `docker compose -f docker-compose.worker.yml config` succeeds with the example copied to `.env.worker` (removed again afterwards).
   - A directory holding only what the image copies (`pipeline/`, `wiring.py`, `worker/`, plus core) imports all worker modules and builds the `simple` chunker without loading any `api`, `storage` or `preview` module; `python -m worker --help` works there.
   - The image itself is not built here (no GPU, and the CUDA build of torch is several GB).
-- Open: the manual criterion, on the GPU machine.
+- Manual criterion confirmed by the user on 2026-12-20 after building the image on the GPU machine. `/app` also holds `requirements-worker.txt`, which the Dockerfile copies there for `pip install`.
 
-### M4: The worker indexes on the GPU machine (Status: PENDING)
+### M4: The worker indexes on the GPU machine (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] With the worker running on the GPU machine, a forced rescan of a small source completes, the worker's log shows parts it submitted, and those documents are found by search (WORKER-001, WORKER-002) (manual)
