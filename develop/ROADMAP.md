@@ -30,14 +30,15 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 - One embedding model per server process: search 25–100 ms on the GPU
   (was 1.1–1.4 s with a model load per request), about 0.6 GiB less RAM
   (2026-12-09)
+- Storage mode `qdrant-dense-sparse` without ColBERT: 1.2 GB instead of
+  111 GB, exact dense search, one result per document part; hit@10 0.667
+  instead of 0.733 on the eval set. The query-time reranker of
+  NO-TICKET.vector-storage-size was dropped: none met 1 s on the CPU without
+  hurting quality (2026-12-20)
 
 ## Now
 
-### Dense and sparse collection without ColBERT
-`NO-TICKET.dense-sparse-collection`: option A of
-NO-TICKET.vector-storage-size (1.2 GB instead of 111 GB), with one result
-per document part. The query-time reranker was dropped: none met the
-1-second limit without hurting quality (2026-12-20).
+Nothing in progress.
 
 ## Next
 
@@ -146,6 +147,19 @@ Source: NO-TICKET.dense-sparse-collection (Follow-ups)
 Since the shared embedding model, the provider is built before the eval's
 timer starts.
 Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
+### Delete the old ColBERT collections after the Ryzen check
+`chunks` (111 GB) is kept so `qdrant-hybrid` can be switched back to;
+`chunks1` (9.9 GB) is a leftover of `clean_qdrant.py`. Delete both once
+`qdrant-dense-sparse` is confirmed on the Ryzen server.
+Source: NO-TICKET.dense-sparse-collection (Follow-ups)
+
+### Exact dense search grows linearly with the index
+`qdrant-dense-sparse` scans all dense vectors per query (about 10 ms at 85k
+chunks on the GPU machine's CPU). If the index grows tenfold, switch to HNSW
+with `hnsw_ef` 512, which gave the same quality in the experiment. The int8
+copies of the dense vectors are then the only use of the quantization.
+Source: NO-TICKET.dense-sparse-collection (M5)
 
 ### Grow the search eval set to 20–30 queries
 The baseline uses 15 queries, so one query moves hit@10 by almost 7 points.

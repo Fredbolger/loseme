@@ -286,7 +286,11 @@ BGE-M3 requires one of two vector storage modes:
 | `LOSEME_VECTOR_STORAGE` | Collection | Search |
 |---|---|---|
 | `qdrant-hybrid` | `chunks` | Weighted RRF of dense and sparse, reranked with stored ColBERT vectors (about 1 MB per chunk) |
-| `qdrant-dense-sparse` | `chunks_dense_sparse` | Weighted RRF of dense and sparse, no per-token vectors (a few kB per chunk) |
+| `qdrant-dense-sparse` | `chunks_dense_sparse` | Weighted RRF of dense (exact search) and sparse, no per-token vectors (a few kB per chunk) |
+
+In every mode a search returns at most one chunk per document part: the best-ranked one, from a pool of 5 × `top_k` chunks.
+
+Measured on an index of 85k chunks, `qdrant-dense-sparse` takes 1.2 GB instead of 111 GB, at a small quality cost on the evaluation set (hit@10 0.667 instead of 0.733).
 
 ### Moving from `qdrant-hybrid` to `qdrant-dense-sparse`
 

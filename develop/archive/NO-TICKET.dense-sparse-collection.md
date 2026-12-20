@@ -1,12 +1,13 @@
 ---
 ticket: NO-TICKET
 title: Dense and sparse vector collection without ColBERT
-status: in-progress
+status: archived
 scope: python
 decision: NO-TICKET.vector-storage-size
 affects: [develop/specs/search.md]
 supersedes: []
 created: 2026-12-11
+archived: 2026-12-20
 ---
 
 # Dense and sparse vector collection without ColBERT
@@ -264,7 +265,7 @@ Alternatives considered:
 - `tests/test_vector_store.py`: 4 tests, 3 for the mapping and 1 for the audit. The audit test uses an in-memory Qdrant with both collections, each holding one known and one orphan point; `--delete` under `qdrant-dense-sparse` removes the orphan from `chunks_dense_sparse` only. Verified non-vacuous: with the old audit module the test fails (the orphan stays in `chunks_dense_sparse`).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 310 passed. Full suite 394 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M4: Migrate and measure on the GPU machine (Status: IMPLEMENTED)
+### M4: Migrate and measure on the GPU machine (Status: ✅ DONE)
 The user runs the migration on the GPU machine, switches the storage mode
 and runs the eval.
 
@@ -317,7 +318,7 @@ and runs the eval.
 - Search results from the Next.js client are grouped per document (`mergeByPart`) from the 10 chunks it requests. Repeated chunks of one document therefore already shorten the visible list today, in every storage mode.
 - Judgment (user, 2026-12-20): accepts option A with per-document dedup (about one query fewer in the top 10 and MRR about 0.06 lower than ColBERT) in exchange for 1.2 GB instead of 111 GB. No reranker; the dedup becomes M5.
 
-### M5: One result per document part (Status: IMPLEMENTED)
+### M5: One result per document part (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] A search keeps only the best-ranked chunk of each document part and returns up to `top_k` of them, in rank order (SEARCH-004); covered by a test in `tests/test_search_dedup.py`
