@@ -53,10 +53,12 @@ Source: workflow setup, 2026-12-06
 Today one server container embeds everything and expects a GPU. The vision
 splits this: an always-on amd64 server (Ryzen, no GPU) stores the databases,
 embeds only queries and holds new documents; a GPU machine that is switched
-on occasionally embeds the backlog in bulk. Needs a `design` session first:
-how the GPU worker finds and claims pending work, how query and bulk
-embeddings stay compatible (same model), and what clients see for documents
-not yet embedded.
+on occasionally embeds the backlog in bulk. Decided in
+NO-TICKET.three-tier-split (option A: the GPU worker pulls leased batches
+over the server API); the storage side is done (NO-TICKET.vector-storage-size,
+dense + sparse only). Next: `refine` its four changes, in order
+embedding-leases → gpu-embedding-worker → cpu-query-server →
+pending-embedding-status.
 Source: Ben, 2026-12-06 (`develop/VISION.md`)
 
 ### Correctness bugs in queue, runs and rescan
