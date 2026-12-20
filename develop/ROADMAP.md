@@ -98,6 +98,18 @@ Stale cleanup matches runs by their exact scope, so after a Paperless source's
 filters are edited, documents that no longer match stay in the index.
 Source: NO-TICKET.paperless-filter-or (Follow-ups)
 
+### Queue keeps rows of deleted runs
+Deleting a run leaves its queued parts, with their full text, in
+`document_parts_queue` (about 5,230 orphaned rows on the GPU machine). Delete
+them with the run, and clean up existing orphans once.
+Source: NO-TICKET.embedding-leases (Follow-ups)
+
+### Scan dialog reappears in the web client
+After "Scan" on the Sources tab, the re-index dialog kept reappearing after a
+choice, although only one run per choice reached the server. Not reproduced
+yet.
+Source: NO-TICKET.embedding-leases (Follow-ups)
+
 ### Web client tests and lint are broken
 `lib/source-tree.test.ts` and `lib/merge-search-results.test.ts` use wrong
 `../` import paths and fail to load; there is no ESLint config, so

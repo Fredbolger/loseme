@@ -329,6 +329,8 @@ leases.
 - [ ] A claim with `curl` against the running server, with a wrong model name, is answered 409 with the server's model and chunker (manual)
 
 ## Follow-ups
+- The queue keeps rows of deleted runs: on the GPU machine about 5,230 of 5,553 queued rows (with their full text) belonged to runs that no longer exist, plus one row of the old shared `reindexing_run` (T1.5). They are never handed out, but they take up space. Delete queue rows with a run deletion, and clean up existing orphans once.
+- Web client: after "Scan" on the Sources tab, the "Re-index already processed documents?" dialog kept reappearing after a choice (user, 2026-12-20). Only one run per choice reached the server, so it is a UI issue; not reproduced yet.
 
 ## Open questions
 - Lease defaults: 600 s for the server's loop, and for workers whatever they
