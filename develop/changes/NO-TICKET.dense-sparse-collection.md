@@ -317,14 +317,14 @@ and runs the eval.
 - Search results from the Next.js client are grouped per document (`mergeByPart`) from the 10 chunks it requests. Repeated chunks of one document therefore already shorten the visible list today, in every storage mode.
 - Judgment (user, 2026-12-20): accepts option A with per-document dedup (about one query fewer in the top 10 and MRR about 0.06 lower than ColBERT) in exchange for 1.2 GB instead of 111 GB. No reranker; the dedup becomes M5.
 
-### M5: One result per document part (Status: PARTIALLY_DONE)
+### M5: One result per document part (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
 - [x] A search keeps only the best-ranked chunk of each document part and returns up to `top_k` of them, in rank order (SEARCH-004); covered by a test in `tests/test_search_dedup.py`
 - [x] The store is asked for a pool of `5 × top_k` chunks (SEARCH-004); covered by a test
 - [x] A pool with fewer document parts than `top_k` returns fewer results (SEARCH-004); covered by a test
 - [x] The dense search of `qdrant-dense-sparse` is exact and ignores the int8 copies (SEARCH-001); covered by a test in `tests/test_vector_store.py`
-- [ ] An eval run with `qdrant-dense-sparse` and `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded; hit@10 is at least 0.667, as in the variant experiment (manual)
+- [x] An eval run with `qdrant-dense-sparse` and `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded; hit@10 is at least 0.667, as in the variant experiment (manual)
 
 **Implementation Details:**
 - `server/api/app/routes/search.py`: `_run_vector_search` asks the store for `DEDUP_POOL_FACTOR` (5) × `top_k` chunks and keeps the first chunk per `document_part_id` (falling back to `source_path`, then the chunk ID), up to `top_k`. It is used by `POST /search`, `POST /search/chat`, the session refresh and `scripts.eval_search`. It sits in the route, not in a store, so it applies to every storage mode and the eval measures it directly.
@@ -345,6 +345,17 @@ and runs the eval.
   Both recover `offer-stairs`. hit@1 of `current` changed between two runs on the same data (0.267 → 0.400), so the approximate search is not even stable between runs, probably because Qdrant was still optimizing segments after the re-migration.
 - Chosen: exact dense search (`DENSE_SEARCH_PARAMS` in `qdrant_store_dense_sparse.py`: `exact=True`, quantization ignored). Same quality as `hnsw_ef` 512, about the same latency at 85k chunks, and evals become reproducible. Its cost grows linearly with the number of chunks (a full scan of 85k × 1024 floats per query); `hnsw_ef` is the fallback if the collection grows by an order of magnitude. Sparse search in Qdrant is always exact.
 - `tests/test_vector_store.py`: a test checks that the dense prefetch is sent with `exact=True` and quantization ignored (the in-memory client searches exactly anyway, so the request is checked). Verified non-vacuous: fails without the store change. `run_tests.sh unit` 317 passed.
+- Final eval (user, 2026-12-20, commit `87da499`, report `20261220-105852-cpu.json`, CPU only, exact dense search + dedup) against the ColBERT report `20261209-151806-cpu.json`:
+
+  | | ColBERT | dense + sparse, exact + dedup | diff |
+  |---|---|---|---|
+  | hit@1 | 0.333 | 0.267 | −0.067 |
+  | hit@5 | 0.733 | 0.467 | −0.267 |
+  | hit@10 | 0.733 | 0.667 | −0.067 |
+  | MRR@10 | 0.486 | 0.391 | −0.094 |
+  | p50 (incl. query embedding) | 82 ms | 93 ms | +11 ms |
+
+  de hit@10 1.000 (MRR 0.481), en 0.286 (MRR 0.214). Only `example-fairphone-battery` is lost from the top 10. hit@1 and MRR are a little below the experiment's `exact+dedup` row (0.333, 0.423): one query's first hit sits one rank lower in the full search path, which embeds the query separately; with 15 queries that is within noise. hit@10 meets the criterion.
 
 ## Follow-ups
 - The server image's `torchvision` does not match its `torch` (`operator torchvision::nms does not exist`), so importing `sentence_transformers` fails: the `sentence-transformer:` embedding models and any `sentence_transformers` cross-encoder are broken in the image. Pin matching versions or drop `torchvision`.
