@@ -1,11 +1,12 @@
 ---
 ticket: NO-TICKET
 title: Web client search works over plain HTTP
-status: implemented
+status: archived
 scope: web
 affects: [develop/specs/search.md]
 supersedes: []
 created: 2026-12-20
+archived: 2026-12-20
 ---
 
 # Web client search works over plain HTTP

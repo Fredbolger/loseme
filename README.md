@@ -227,7 +227,8 @@ python -m client.cli.main sources scan <source-id>
 
 ## Web UI
 
-Open `http://localhost:3000` in your browser.
+Open `http://localhost:3000` in your browser, or `http://<client-host>:3000`
+from another device of your network; plain HTTP is enough.
 
 ### Dashboard Tab
 

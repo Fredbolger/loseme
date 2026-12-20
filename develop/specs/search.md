@@ -1,8 +1,9 @@
 # Search
 
 ## Purpose
-How the server stores chunk vectors and ranks chunks for a search query.
-This spec covers the BGE-M3 storage modes. The living spec of the whole
+How the server stores chunk vectors and ranks chunks for a search query,
+and where the web client can send searches from. This spec covers the
+BGE-M3 storage modes. The living spec of the whole
 search capability (sessions, cache, chat) follows with the living-specs work.
 
 ## Requirements
@@ -81,5 +82,19 @@ ranks; keeping one per document recovered a query lost without ColBERT
   When a search runs with `top_k` 5
   Then it returns one result, the best chunk of P.
 
+### SEARCH-005: Searching from the web client over plain HTTP
+A user can send a search from the web client when it is opened over plain
+HTTP at any address, not only over HTTPS or on `localhost`. The query
+appears in the conversation, is sent to the server, and the answer or an
+error is shown.
+**Rationale:** the client is used from other devices of the home network,
+where browsers withhold the APIs reserved for secure contexts.
+
+**Scenarios:**
+- Given the web client opened at `http://192.168.178.10:3000`, where the browser offers no `crypto.randomUUID`
+  When the user sends the query "invoice"
+  Then the query appears in the conversation and a search request is sent to the server.
+
 ## History
 - NO-TICKET.dense-sparse-collection: Dense and sparse vector collection without ColBERT (SEARCH-001, SEARCH-002, SEARCH-003, SEARCH-004)
+- NO-TICKET.client-ids-over-http: Web client search works over plain HTTP (SEARCH-005)
