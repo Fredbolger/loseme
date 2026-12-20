@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Web client search works over plain HTTP
-status: in-progress
+status: implemented
 scope: web
 affects: [develop/specs/search.md]
 supersedes: []
@@ -71,12 +71,12 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: IDs without crypto.randomUUID (Status: PARTIALLY_DONE)
+### M1: IDs without crypto.randomUUID (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] With `crypto.randomUUID` absent, `newId()` returns distinct version-4 UUIDs, and with it present, its value (SEARCH-005); covered by `client/npm/web-next/lib/new-id.test.ts`, which fails without the fallback
 - [x] `app/search/page.tsx` no longer calls `crypto.randomUUID` directly (SEARCH-005); checked by `grep`
-- [ ] From another machine on the LAN over plain HTTP, a search shows the query and its results, and the server log shows the `POST /search` from that machine (SEARCH-005) (manual)
+- [x] From another machine on the LAN over plain HTTP, a search shows the query and its results, and the server log shows the `POST /search` from that machine (SEARCH-005) (manual) — user, 2026-12-20: search works
 
 **Implementation Details:**
 - `client/npm/web-next/lib/new-id.ts` (new): `newId()` as in the Design; the fallback sets the version and variant bits of 16 bytes from `crypto.getRandomValues`.
@@ -88,7 +88,7 @@ Alternatives considered:
   - Both are already in *Later* of the ROADMAP ("Web client tests and lint are broken").
   - `tsc --noEmit`: the same 7 errors as before, all in `lib/source-tree.test.ts`.
   - `next build` succeeds.
-- Open: the manual criterion, on the GPU machine after rebuilding the client.
+- Manual criterion confirmed by the user on 2026-12-20 after rebuilding the client on the GPU machine.
 
 ## Follow-ups
 - `npm test` and `npm run lint` cannot pass in this scope yet (see Implementation Details); tracked in *Later* of the ROADMAP as "Web client tests and lint are broken" (Source: NO-TICKET.paperless-filter-or).
