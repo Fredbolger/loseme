@@ -384,6 +384,22 @@ class TestClaimRoute:
             ok = api.post("/embedding/claim", json=CLAIM, headers={"X-API-Key": "secret-for-test"})
             assert ok.status_code == 200
 
+    # QUEUE-007 (NO-TICKET.gpu-embedding-worker M1)
+    def test_claim_names_vectors_for_dense_sparse(self, api):
+        _add_run("r1")
+        _queue("r1", "p1")
+        with patch("loseme_core.config.VECTOR_STORAGE", "qdrant-dense-sparse"):
+            body = api.post("/embedding/claim", json=CLAIM).json()
+        assert [p["document_part_id"] for p in body["parts"]] == ["p1"]
+        assert body["vectors"] == {"dense": 1024, "sparse": True, "colbert": False}
+
+    def test_claim_names_vectors_without_parts_for_hybrid(self, api):
+        # The dummy provider of the fixture has dimension 8.
+        with patch("loseme_core.config.VECTOR_STORAGE", "qdrant-hybrid"):
+            body = api.post("/embedding/claim", json=CLAIM).json()
+        assert body["parts"] == []
+        assert body["vectors"] == {"dense": 8, "sparse": True, "colbert": True}
+
 
 # --- M3: POST /embedding/results (QUEUE-005, QUEUE-003, RUNS-002) ------------
 

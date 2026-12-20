@@ -123,7 +123,10 @@ def claim(req: ClaimRequest):
             break
         handed.extend(p for p in batch if not _skip_unchanged(p, force_by_run))
     logger.info(f"Leased {len(handed)} parts for {req.lease_seconds} s")
-    return {"parts": [_to_response_part(p) for p in handed]}
+    # QUEUE-007: what each chunk of a result must carry, so workers send
+    # no vectors the storage mode discards.
+    return {"parts": [_to_response_part(p) for p in handed],
+            "vectors": vector_requirements()}
 
 
 # --- POST /embedding/results (QUEUE-005) ------------------------------------
