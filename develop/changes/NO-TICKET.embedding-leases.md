@@ -302,7 +302,7 @@ run completion use them. No new routes yet.
     The T1.4 and T1.5 tests still fail on purpose; they are out of scope.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 330 passed. Full suite 416 passed, 17 failed, 1 collection error. Before this change there were 19 failures; the two fewer are the T1.3 tests, and the other failures are the same as before.
 
-### M2: Claim API (Status: IMPLEMENTED)
+### M2: Claim API (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `POST /embedding/claim` returns up to `limit` parts with token, expiry and all fields needed for chunking (QUEUE-001); covered by a test in `tests/test_embedding_leases.py` through FastAPI's test client
