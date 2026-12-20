@@ -214,7 +214,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Claims name the needed vectors (Status: IMPLEMENTED)
+### M1: Claims name the needed vectors (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] A successful claim names the dense size and whether sparse and per-token vectors are needed, also when no part is handed out, for `qdrant-dense-sparse` and `qdrant-hybrid` (QUEUE-007); covered by tests in `tests/test_embedding_leases.py`
@@ -225,7 +225,7 @@ Alternatives considered:
 - Tests: 2 new in `tests/test_embedding_leases.py`: dense-sparse with a part handed out, and hybrid without parts (dense size 8 from the test's dummy provider). Both failed before the change (`KeyError: 'vectors'`).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 354 passed. Full suite 440 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M2: Worker loop (Status: PENDING)
+### M2: Worker loop (Status: IMPLEMENTING)
 The worker as a library and `python -m worker`, tested against the real app
 through FastAPI's test client, with the dummy embedding provider and the
 `simple` chunker.
