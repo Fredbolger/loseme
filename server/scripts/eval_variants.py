@@ -100,16 +100,16 @@ def _qdrant_variants(client) -> dict[str, Callable[..., Search]]:
     from qdrant_client import models
     from storage.vector_db.sparse import to_qdrant_sparse
 
-    def prefetches(emb, pool):
+    def prefetches(emb, pool, dense_params=None):
         return [
             models.Prefetch(query=to_qdrant_sparse(emb.sparse), using="sparse", limit=pool),
-            models.Prefetch(query=list(emb.dense), using="dense", limit=pool),
+            models.Prefetch(query=list(emb.dense), using="dense", limit=pool, params=dense_params),
         ]
 
-    def fused(collection, fusion, pool=None):
+    def fused(collection, fusion, pool=None, dense_params=None):
         def search(emb, query, limit):
             p = pool or max(3 * limit, 100)
-            hits = client.query_points(collection, prefetch=prefetches(emb, p), query=fusion,
+            hits = client.query_points(collection, prefetch=prefetches(emb, p, dense_params), query=fusion,
                                        with_payload=PAYLOAD, limit=limit)
             return [h.payload for h in hits.points]
         return search
@@ -137,6 +137,14 @@ def _qdrant_variants(client) -> dict[str, Callable[..., Search]]:
     return {
         "hybrid-colbert": hybrid_colbert,
         "ds-rrf-s0.3-d0.5 (current)": fused(DENSE_SPARSE, rrf(0.3, 0.5)),
+        # Dense search without the approximate HNSW index (all points, int8
+        # quantization not used), and with a wider HNSW search.
+        "ds-rrf-s0.3-d0.5 (current) exact": fused(
+            DENSE_SPARSE, rrf(0.3, 0.5),
+            dense_params=models.SearchParams(
+                exact=True, quantization=models.QuantizationSearchParams(ignore=True))),
+        "ds-rrf-s0.3-d0.5 (current) ef512": fused(
+            DENSE_SPARSE, rrf(0.3, 0.5), dense_params=models.SearchParams(hnsw_ef=512)),
         "ds-rrf-equal": fused(DENSE_SPARSE, models.FusionQuery(fusion=models.Fusion.RRF)),
         "ds-rrf-s0.2-d0.8": fused(DENSE_SPARSE, rrf(0.2, 0.8)),
         "ds-rrf-s0.5-d0.3": fused(DENSE_SPARSE, rrf(0.5, 0.3)),
@@ -153,7 +161,8 @@ def build_variants(client, rerankers: Sequence[str], rerank_pools: Sequence[int]
                    max_length: int = 512, int8: bool = False) -> dict[str, Search]:
     base = _qdrant_variants(client)
     variants: dict[str, Search] = dict(base)
-    for name in ("hybrid-colbert", "ds-rrf-s0.3-d0.5 (current)", "ds-rrf-s0.1-d0.9", "ds-dense-only", "ds-dbsf"):
+    for name in ("hybrid-colbert", "ds-rrf-s0.3-d0.5 (current)", "ds-rrf-s0.3-d0.5 (current) exact",
+                 "ds-rrf-s0.3-d0.5 (current) ef512", "ds-rrf-s0.1-d0.9", "ds-dense-only", "ds-dbsf"):
         variants[f"{name}+dedup"] = lambda emb, q, k, s=base[name]: dedupe_by_document(s(emb, q, 5 * k))[:k]
     if rerankers:
         current = base["ds-rrf-s0.3-d0.5 (current)"]
