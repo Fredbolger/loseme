@@ -225,7 +225,7 @@ Alternatives considered:
 - Tests: 2 new in `tests/test_embedding_leases.py`: dense-sparse with a part handed out, and hybrid without parts (dense size 8 from the test's dummy provider). Both failed before the change (`KeyError: 'vectors'`).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 354 passed. Full suite 440 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M2: Worker loop (Status: IMPLEMENTED)
+### M2: Worker loop (Status: ✅ DONE)
 The worker as a library and `python -m worker`, tested against the real app
 through FastAPI's test client, with the dummy embedding provider and the
 `simple` chunker.
@@ -269,7 +269,7 @@ through FastAPI's test client, with the dummy embedding provider and the
     - the idle poll.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 366 passed. Full suite 452 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M3: Worker image and Compose file (Status: PENDING)
+### M3: Worker image and Compose file (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] `docker compose -f docker-compose.worker.yml config` succeeds with `.env.worker.example` copied to `.env.worker` (WORKER-004); command output
