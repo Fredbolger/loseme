@@ -261,18 +261,18 @@ Alternatives considered:
 - `tests/test_vector_store.py`: 4 tests, 3 for the mapping and 1 for the audit. The audit test uses an in-memory Qdrant with both collections, each holding one known and one orphan point; `--delete` under `qdrant-dense-sparse` removes the orphan from `chunks_dense_sparse` only. Verified non-vacuous: with the old audit module the test fails (the orphan stays in `chunks_dense_sparse`).
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 310 passed. Full suite 394 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M4: Migrate and measure on the GPU machine (Status: PARTIALLY_DONE)
+### M4: Migrate and measure on the GPU machine (Status: IMPLEMENTED)
 The user runs the migration on the GPU machine, switches the storage mode
 and runs the eval.
 
 **Acceptance Criteria:**
-- [ ] The migration reports the same point count for `chunks` and `chunks_dense_sparse` (manual)
+- [x] The migration reports the same point count for `chunks` and `chunks_dense_sparse` (manual)
 - [x] The disk size of both collections is recorded and `chunks_dense_sparse` is at least ten times smaller (manual)
 - [x] An eval run with `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded with quality and latency; the user judges whether the quality change is acceptable as an interim state until the reranker (manual)
 - [x] An eval run with the GPU is recorded the same way (manual)
 
 **Implementation Details:**
-- Migration (user, 2026-12-11, GPU machine): `chunks_dense_sparse` was created and filled. The final point counts were not reported yet (first criterion open).
+- Migration (user, 2026-12-11, GPU machine): `chunks_dense_sparse` was created and filled. Re-run on 2026-12-20 (commit `2ed9096`): both collections hold 85,283 points.
 - Disk size (`du` in the Qdrant container): `chunks` 111 GB, `chunks_dense_sparse` 1.2 GB, about 90 times smaller. Also present: `centroids` 79 MB, and `chunks1` 9.9 GB, a leftover of `clean_qdrant.py` (option C experiment), unused.
 - Eval with `qdrant-dense-sparse` against the hybrid reports (15 queries):
 
@@ -326,6 +326,7 @@ and runs the eval.
 - `server/api/app/routes/search.py`: `_run_vector_search` asks the store for `DEDUP_POOL_FACTOR` (5) × `top_k` chunks and keeps the first chunk per `document_part_id` (falling back to `source_path`, then the chunk ID), up to `top_k`. It is used by `POST /search`, `POST /search/chat`, the session refresh and `scripts.eval_search`. It sits in the route, not in a store, so it applies to every storage mode and the eval measures it directly.
 - `tests/test_search_dedup.py` (3 tests, added to the unit list of `run_tests.sh`) runs `_run_vector_search` with a fake store. Verified non-vacuous: without the route change all 3 fail.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 316 passed. Full suite 400 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
+- Eval on the GPU machine's CPU (user, 2026-12-20, commit `2ed9096`, report `20261220-105109-cpu.json`, right after re-running the migration), against the ColBERT report `20261209-151806-cpu.json`: hit@1 0.333 (±0), hit@5 0.467 (−0.267), hit@10 0.600 (−0.133), MRR@10 0.415 (−0.071), p50 92 ms. de hit@10 0.857, en 0.286. Lost from the top 10: `example-fairphone-battery`, `example-offer-stairs`. `mieterhoehung` is back, but `offer-stairs`, found in every earlier dense-sparse run, is now missing, so hit@10 stays below the 0.667 of the experiment (criterion open). Suspected cause: the re-run migration rewrote all points and the approximate HNSW search returns slightly different neighbours; to be checked by re-running `scripts.eval_variants --only "(current)"` on the same index.
 
 ## Follow-ups
 - The server image's `torchvision` does not match its `torch` (`operator torchvision::nms does not exist`), so importing `sentence_transformers` fails: the `sentence-transformer:` embedding models and any `sentence_transformers` cross-encoder are broken in the image. Pin matching versions or drop `torchvision`.
