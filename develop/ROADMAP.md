@@ -33,7 +33,11 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 
 ## Now
 
-Nothing in progress.
+### Dense and sparse collection without ColBERT
+`NO-TICKET.dense-sparse-collection`: option A of
+NO-TICKET.vector-storage-size (1.2 GB instead of 111 GB), with one result
+per document part. The query-time reranker was dropped: none met the
+1-second limit without hurting quality (2026-12-20).
 
 ## Next
 

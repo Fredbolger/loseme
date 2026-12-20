@@ -83,13 +83,33 @@ class StoreAnswerRequest(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+# A search fetches this many times top_k chunks, so that after keeping only
+# the best chunk of each document part, top_k results usually remain
+# (NO-TICKET.dense-sparse-collection, SEARCH-004).
+DEDUP_POOL_FACTOR = 5
+
+
+def _dedupe_by_document_part(raw):
+    """Keep the best-ranked chunk of each document part, in rank order."""
+    seen = set()
+    for chunk, score in raw:
+        key = chunk.document_part_id or chunk.source_path or chunk.id
+        if key in seen:
+            continue
+        seen.add(key)
+        yield chunk, score
+
+
 def _run_vector_search(query_embedding, top_k: int) -> list[dict[str, Any]]:
-    """Run vector search and return results with chunk_text included."""
+    """Run vector search and return the best chunk of each of the top_k
+    document parts, with chunk_text included."""
     store = get_vector_store()
-    raw = store.search(query_embedding, top_k=top_k)
+    raw = store.search(query_embedding, top_k=top_k * DEDUP_POOL_FACTOR)
 
     results = []
-    for chunk, score in raw:
+    for chunk, score in _dedupe_by_document_part(raw):
+        if len(results) >= top_k:
+            break
         results.append({
             "chunk_id": chunk.id,
             "document_part_id": chunk.document_part_id,

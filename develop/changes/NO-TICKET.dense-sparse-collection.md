@@ -26,6 +26,12 @@ The evaluation set and baseline exist (NO-TICKET.search-eval-set), and query
 embedding on the CPU now takes about 82 ms (NO-TICKET.bgem3-batch-probe).
 That leaves room for the reranker that follows.
 
+Update 2026-12-20: no multilingual reranker met the 1-second limit without
+hurting quality (M4). As the decision foresees, A alone remains, and the
+reranker change is not created (user, 2026-12-20). A search instead keeps
+only the best chunk of each document part, which recovers part of the
+quality lost with ColBERT (M5).
+
 ## Scope
 In scope:
 - A new vector storage mode `qdrant-dense-sparse` with its own Qdrant
@@ -42,9 +48,12 @@ In scope:
 - README: the new mode, the migration and how to switch back.
 - Measuring on the GPU machine: eval quality and CPU latency against the
   baseline, and the disk size of both collections.
+- Added 2026-12-20: search results hold at most one chunk per document part,
+  in every storage mode (M5).
 
 Out of scope:
-- The query-time reranker (NO-TICKET.cpu-reranker).
+- The query-time reranker (NO-TICKET.cpu-reranker): dropped, see the update
+  in Motivation.
 - Deleting the old `chunks` collection or the unused `centroids` collection.
   Both are kept until the decision is confirmed on the Ryzen.
 - Skipping the ColBERT computation in the embedding provider. The store
@@ -120,6 +129,25 @@ and `qdrant-hybrid`, `chunks_dense_sparse` for `qdrant-dense-sparse`.
 - Given the mode `qdrant-dense-sparse`
   When the orphan audit runs with `--delete`
   Then it deletes orphan points from `chunks_dense_sparse` and leaves `chunks` unchanged.
+
+##### SEARCH-004: One result per document part
+A search returns for each document part only its best-ranked chunk. It ranks
+a pool of `5 × top_k` chunks in the configured storage mode, keeps the first
+chunk of each document part in rank order, and returns up to `top_k` of them.
+Fewer than `top_k` results come back when the pool holds fewer document
+parts. This applies to `POST /search` and `POST /search/chat` in every
+storage mode.
+
+**Rationale:** several chunks of one document otherwise take up the top
+ranks; keeping one recovered a query lost without ColBERT (M4).
+
+**Scenarios:**
+- Given chunks ranked c1 (part P), c2 (part P), c3 (part Q), c4 (part R)
+  When a search runs with `top_k` 2
+  Then it returns c1 and c3.
+- Given a pool holding only chunks of part P
+  When a search runs with `top_k` 5
+  Then it returns one result, the best chunk of P.
 
 ## Design
 Follows NO-TICKET.vector-storage-size ("Resulting changes":
@@ -284,6 +312,20 @@ and runs the eval.
   - The ColBERT rerank is both the best and the fastest; its only cost is storage.
   - With 15 queries, one query moves hit@k by 0.067.
 - Search results from the Next.js client are grouped per document (`mergeByPart`) from the 10 chunks it requests. Repeated chunks of one document therefore already shorten the visible list today, in every storage mode.
+- Judgment (user, 2026-12-20): accepts option A with per-document dedup (about one query fewer in the top 10 and MRR about 0.06 lower than ColBERT) in exchange for 1.2 GB instead of 111 GB. No reranker; the dedup becomes M5.
+
+### M5: One result per document part (Status: PARTIALLY_DONE)
+
+**Acceptance Criteria:**
+- [x] A search keeps only the best-ranked chunk of each document part and returns up to `top_k` of them, in rank order (SEARCH-004); covered by a test in `tests/test_search_dedup.py`
+- [x] The store is asked for a pool of `5 × top_k` chunks (SEARCH-004); covered by a test
+- [x] A pool with fewer document parts than `top_k` returns fewer results (SEARCH-004); covered by a test
+- [ ] An eval run with `qdrant-dense-sparse` and `--cpu-only --compare` against the CPU report of NO-TICKET.bgem3-batch-probe (`20261209-151806-cpu.json`) is recorded; hit@10 is at least 0.667, as in the variant experiment (manual)
+
+**Implementation Details:**
+- `server/api/app/routes/search.py`: `_run_vector_search` asks the store for `DEDUP_POOL_FACTOR` (5) × `top_k` chunks and keeps the first chunk per `document_part_id` (falling back to `source_path`, then the chunk ID), up to `top_k`. It is used by `POST /search`, `POST /search/chat`, the session refresh and `scripts.eval_search`. It sits in the route, not in a store, so it applies to every storage mode and the eval measures it directly.
+- `tests/test_search_dedup.py` (3 tests, added to the unit list of `run_tests.sh`) runs `_run_vector_search` with a fake store. Verified non-vacuous: without the route change all 3 fail.
+- Tests (dev machine, scratch venv): `run_tests.sh unit` 316 passed. Full suite 400 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
 ## Follow-ups
 - The server image's `torchvision` does not match its `torch` (`operator torchvision::nms does not exist`), so importing `sentence_transformers` fails: the `sentence-transformer:` embedding models and any `sentence_transformers` cross-encoder are broken in the image. Pin matching versions or drop `torchvision`.
