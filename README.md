@@ -34,7 +34,8 @@ The system is split into two independent stacks:
 
 | Component | Role |
 |-----------|------|
-| **Server** | FastAPI + Qdrant + SQLite. Handles chunking, embedding, vector search. Ideally a machine with a GPU. |
+| **Server** | FastAPI + Qdrant + SQLite. Keeps the queue of document parts and runs search; embeds only search queries, on its CPU. Needs no GPU. |
+| **Embedding worker** | Chunks and embeds queued document parts, ideally on a machine with an NVIDIA GPU that may run only now and then (see *3. GPU Embedding Worker*). |
 | **Client** | Web frontend + CLI. Runs on any device that can reach the server. Reads local files, talks to server for indexing and search. |
 | **Core** | Shared Python package (`loseme-core`) with models, IDs, and config. Installed into both containers. |
 
@@ -56,7 +57,7 @@ A change to any input produces a new ID, triggering re-indexing and stale vector
 
 **Resumable indexing.** Runs have a status (`running â†’ completed / interrupted / failed`) plus an `is_discovering` flag that is cleared once file discovery has finished; a run only completes after discovery has stopped and none of its queued parts is pending or leased. Interrupted runs resume without reprocessing already-indexed documents.
 
-**Leased embedding queue.** Queued document parts are leased, so the server's own indexing loop and external embedding workers can share one queue without embedding a part twice. A worker leases a batch with `POST /embedding/claim` and sends chunks and vectors back with `POST /embedding/results`; both require the server's embedding model and chunker. A lease that expires returns the part to the queue; after three expired leases the part is marked failed. Requirements: `develop/specs/embedding-queue.md`.
+**Leased embedding queue.** The server does not embed documents itself: queued document parts wait until an embedding worker leases them, and no part is embedded twice. Parts already indexed unchanged are skipped when they are queued, so a rescan of an unchanged source completes without a worker. A worker leases a batch with `POST /embedding/claim` and sends chunks and vectors back with `POST /embedding/results`; both require the server's embedding model and chunker. A lease that expires returns the part to the queue; after three expired leases the part is marked failed. Requirements: `develop/specs/embedding-queue.md`.
 
 **Skip-on-reingest.** A document part is skipped if its checksum and extractor name/version are unchanged since the last run, unless the run was started with forced re-processing.
 
@@ -120,7 +121,8 @@ A change to any input produces a new ID, triggering re-indexing and stale vector
 ### Prerequisites
 
 - Docker and Docker Compose
-- NVIDIA GPU (recommended for embedding speed; CPU works but is slow)
+- For the embedding worker: a machine with an NVIDIA GPU and the NVIDIA
+  container runtime. The server itself needs no GPU.
 
 ---
 
@@ -145,7 +147,7 @@ The server exposes the API on port `8000` and Qdrant on port `6333`.
 | `LOSEME_EMBEDDING_MODEL` | Embedding model to use | `sentence-transformer:all-MiniLM-L6-v2` |
 | `LOSEME_CHUNKER` | Chunker type: `simple`, `sentence`, `semantic` | `simple` |
 | `LOSEME_VECTOR_STORAGE` | Vector store: `qdrant`, `qdrant-hybrid` or `qdrant-dense-sparse` (BGE-M3), `in-memory` (tests) | `qdrant` |
-| `LOSEME_USE_CUDA` | Run BGE-M3 on the GPU (`true` / `false`) | `false` |
+| `LOSEME_USE_CUDA` | Ignored by the server container, which runs on the CPU (Compose sets `false`) | `false` |
 | `LOSEME_API_KEY` | Optional API key for auth | *(empty = disabled)* |
 
 ---
@@ -176,9 +178,10 @@ The client exposes the web UI on port `3000`.
 
 ---
 
-### 3. GPU Embedding Worker (optional)
+### 3. GPU Embedding Worker
 
-The worker runs on a machine with an NVIDIA GPU that may be switched on only
+Documents are indexed only while a worker runs: until then a scan's new or
+changed parts wait in the queue and the run stays *running*. The worker runs on a machine with an NVIDIA GPU that may be switched on only
 now and then. While it runs it claims waiting document parts from the server,
 chunks and embeds them, and sends chunks and vectors back
 (`POST /embedding/claim`, `POST /embedding/results`). It keeps no state
@@ -197,8 +200,9 @@ docker compose -f docker-compose.worker.yml logs -f worker   # "Submitted part â
 The worker is its own Compose project (`loseme-worker`), so it can run from
 the same checkout as the server without touching the server's containers.
 Its first start downloads the embedding model into its own cache volume.
-For now the server still embeds documents itself as well; both share the
-queue without embedding a part twice.
+`docker-compose.worker.yml` requires the NVIDIA runtime. Running the worker
+on a machine without a GPU (slow, with `LOSEME_USE_CUDA=false`) needs a copy
+of it without `runtime: nvidia` and the GPU reservation; none is provided yet.
 
 **`.env.worker` variables:**
 

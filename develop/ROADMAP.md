@@ -238,6 +238,12 @@ Stats per source join on `scope_json`, which breaks when key order differs;
 add a `source_id` column with backfill (T4.2, risky).
 Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 4)
 
+### Worker without a GPU
+The CPU fallback of NO-TICKET.three-tier-split (worker on the server machine)
+needs a worker Compose file or override without `runtime: nvidia` and the
+GPU reservation; `docker-compose.worker.yml` requires them.
+Source: NO-TICKET.cpu-query-server, 2026-12-20
+
 ### Replace the busy-poll indexing loop
 `run_indexing_process` polls with `time.sleep(0.01)`; Celery vs. a lighter
 mechanism needs a decision (T4.3).

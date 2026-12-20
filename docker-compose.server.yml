@@ -5,8 +5,9 @@ services:
       dockerfile: Dockerfile
     image: loseme-core:latest
 
+  # CPU only: the server embeds search queries; documents are embedded by
+  # the GPU worker (docker-compose.worker.yml).
   server:
-    runtime: nvidia
     build:
       context: .
       dockerfile: server/Dockerfile
@@ -18,18 +19,13 @@ services:
       - LOSEME_DEVICE_ID=${LOSEME_DEVICE_ID:-server}
       - HF_HOME=/root/.cache/huggingface
       - TRANSFORMERS_CACHE=/root/.cache/huggingface
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=all
+      # No GPU in this container, whatever .env.server says.
+      - LOSEME_USE_CUDA=false
     volumes:
       - metadata:/var/lib/loseme/metadata
       - hf_cache:/root/.cache/huggingface
       - ${LOSEME_HOST_ROOT}:/mnt/userdata
     command: uvicorn api.app.main:app --host 0.0.0.0 --port 8000 --log-level info
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: [gpu]
     depends_on:
       qdrant:
         condition: service_healthy

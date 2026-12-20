@@ -407,12 +407,34 @@ Alternatives considered:
 - For sync: the ROADMAP *Later* entry "Replace the busy-poll indexing loop" (T4.3) is resolved by this change.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 380 passed. Full suite 466 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M3: CPU-only server image (Status: IMPLEMENTING)
+### M3: CPU-only server image (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `docker compose -f docker-compose.server.yml config` shows no `runtime: nvidia`, GPU reservation or `NVIDIA_*` variable (SEARCH-006); command output
-- [ ] The server image builds with the CPU build of PyTorch, `torch.cuda.is_available()` is false in it, and `import sentence_transformers` works (SEARCH-006) (manual)
-- [ ] README describes the server as CPU-only, with documents embedded by the worker (SEARCH-006, RUNS-003); checked by reading it
+- [x] `docker compose -f docker-compose.server.yml config` shows no `runtime: nvidia`, GPU reservation or `NVIDIA_*` variable (SEARCH-006); command output
+- [x] The server image builds with the CPU build of PyTorch, `torch.cuda.is_available()` is false in it, and `import sentence_transformers` works (SEARCH-006) (manual)
+- [x] README describes the server as CPU-only, with documents embedded by the worker (SEARCH-006, RUNS-003); checked by reading it
+
+**Implementation Details:**
+- `server/Dockerfile` installs only `torch`, from `https://download.pytorch.org/whl/cpu`. Before, it installed `torch`, `torchvision` and `torchaudio` from the cu121 index; nothing imports the other two.
+- `docker-compose.server.yml`:
+  - `runtime: nvidia`, the GPU reservation and `NVIDIA_VISIBLE_DEVICES` / `NVIDIA_DRIVER_CAPABILITIES` are gone.
+  - `LOSEME_USE_CUDA=false` is set in `environment`, which overrides an older `.env.server` that still says `true`.
+  - `.env.server.example` explains this.
+- Compose check, on the dev machine with a placeholder `LOSEME_HOST_ROOT`: `docker compose -f docker-compose.server.yml config` exits 0, with no line matching `nvidia|gpu|capabilities|runtime`, and `LOSEME_USE_CUDA: "false"`. Only those lines were printed, because the config contains `.env.server` values.
+- Image check: built on the dev machine (no GPU) as `loseme-server:cpu-check` (3.24 GB) and run with `--network none`:
+  - `torch 2.16.0+cpu`, `cuda available: False`;
+  - `sentence_transformers` 5.7.0 and `FlagEmbedding` import;
+  - torchvision is not installed;
+  - `api.app.main` imports.
+
+  The ROADMAP *Later* entry "Server image: torchvision does not match torch" is resolved by this; for sync. The manual check on MasterMind follows in M4, where the image is built there anyway.
+- README:
+  - the component table now lists the server as CPU-only and adds the embedding worker;
+  - the queue paragraph says the server no longer embeds and unchanged parts are skipped at queuing;
+  - the prerequisites now name the GPU only for the worker;
+  - `LOSEME_USE_CUDA` in the server table is now ignored by the server;
+  - section 3 is no longer "optional", since documents are only indexed while a worker runs, and it no longer says the server embeds as well.
+- Found on the way: `docker-compose.worker.yml` requires the NVIDIA runtime. The decision's CPU fallback (the worker on the server machine) therefore needs a variant without it. It is in Follow-ups and ROADMAP *Later*, and the README says so.
 
 ### M4: Search and indexing on the CPU server (Status: PENDING)
 
@@ -422,6 +444,7 @@ Alternatives considered:
 - [ ] A rescan of the same source without force and without a worker running completes (QUEUE-004) (manual)
 
 ## Follow-ups
+- Worker without a GPU: a worker Compose file or override without the NVIDIA runtime, for the CPU fallback of NO-TICKET.three-tier-split (ROADMAP *Later*).
 
 ## Open questions
 - None; the three design choices were decided with the user on 2026-12-20.

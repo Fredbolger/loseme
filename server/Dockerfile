@@ -9,8 +9,12 @@ RUN apt-get update && \
 COPY core/ /core/
 RUN pip install --no-cache-dir /core
 
-RUN pip install --no-cache-dir torch torchvision torchaudio \
-    --index-url https://download.pytorch.org/whl/cu121
+# CPU build of PyTorch only: the server embeds search queries, documents are
+# embedded by the GPU worker (SEARCH-006, RUNS-003). Nothing imports
+# torchvision or torchaudio; a mismatched torchvision broke importing
+# sentence_transformers.
+RUN pip install --no-cache-dir torch \
+    --index-url https://download.pytorch.org/whl/cpu
 
 RUN pip install --no-cache-dir matplotlib
 
