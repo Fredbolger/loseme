@@ -118,6 +118,18 @@ Source: NO-TICKET.embedding-leases (Follow-ups)
 changed part looks changed again and is re-embedded on every scan.
 Source: NO-TICKET.embedding-leases (Follow-ups)
 
+### Quieter worker log
+The embedding worker logs one `httpx` INFO line per request, so an idle
+worker writes a line every 30 seconds. Lower the `httpx` logger to WARNING
+in `python -m worker`.
+Source: NO-TICKET.gpu-embedding-worker (Follow-ups)
+
+### Worker reuses an existing model cache
+On a machine that runs server and worker, the worker downloads the model a
+second time into its own volume (about 2.3 GB, 4.5 minutes on the GPU
+machine). An optional setting for an existing cache volume would avoid it.
+Source: NO-TICKET.gpu-embedding-worker (Follow-ups)
+
 ### Scan dialog reappears in the web client
 After "Scan" on the Sources tab, the re-index dialog kept reappearing after a
 choice, although only one run per choice reached the server. Not reproduced

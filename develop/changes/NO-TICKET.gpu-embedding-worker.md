@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: GPU embedding worker
-status: in-progress
+status: implemented
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-worker.md, develop/specs/embedding-queue.md]
@@ -293,14 +293,20 @@ through FastAPI's test client, with the dummy embedding provider and the
   - The image itself is not built here (no GPU, and the CUDA build of torch is several GB).
 - Manual criterion confirmed by the user on 2026-12-20 after building the image on the GPU machine. `/app` also holds `requirements-worker.txt`, which the Dockerfile copies there for `pip install`.
 
-### M4: The worker indexes on the GPU machine (Status: IMPLEMENTING)
+### M4: The worker indexes on the GPU machine (Status: ✅ DONE)
 
 **Acceptance Criteria:**
-- [ ] With the worker running on the GPU machine, a forced rescan of a small source completes, the worker's log shows parts it submitted, and those documents are found by search (WORKER-001, WORKER-002) (manual)
-- [ ] Stopping the worker container during a rescan and starting it again loses no part: the run completes and its indexed count equals its discovered count (WORKER-001, WORKER-004) (manual)
-- [ ] A worker started with a different chunker than the server logs both chunkers and keeps running without claiming (WORKER-003) (manual)
+- [x] With the worker running on the GPU machine, a forced rescan of a small source completes, the worker's log shows parts it submitted, and those documents are found by search (WORKER-001, WORKER-002) (manual) — user, 2026-12-20
+- [x] Stopping the worker container during a rescan and starting it again loses no part: the run completes and its indexed count equals its discovered count (WORKER-001, WORKER-004) (manual) — user, 2026-12-20
+- [x] A worker started with a different chunker than the server logs both chunkers and keeps running without claiming (WORKER-003) (manual) — user, 2026-12-20
+
+**Implementation Details:**
+- No code: manual checks by the user on the GPU machine on 2026-12-20, with server and worker on this branch and the worker reaching the server through `host.docker.internal`.
+- The first start downloaded BGE-M3 into the worker's own cache volume in about 4.5 minutes. The download shows no progress in `docker compose logs`, and the large files stay at 0 bytes until they are complete, so it looks stuck while it runs. The README mentions the download; the duration is now known.
 
 ## Follow-ups
+- The worker logs one `httpx` INFO line per request, so an idle worker writes a line every 30 seconds. Lower the `httpx` logger to WARNING in `python -m worker`.
+- On a machine that runs server and worker, the worker downloads the model a second time into its own volume (about 2.3 GB). An optional setting for an existing cache volume would avoid it.
 
 ## Open questions
 - Defaults: batch size 16, lease 600 s, polling every 30 s, waits up to
