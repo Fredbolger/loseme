@@ -258,7 +258,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Leases in the queue (Status: IMPLEMENTED)
+### M1: Leases in the queue (Status: ✅ DONE)
 Schema, atomic claim, expiry and the failed state; the in-process loop and
 run completion use them. No new routes yet.
 
