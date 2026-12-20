@@ -223,7 +223,7 @@ Alternatives considered:
 - Verified non-vacuous: without the wiring change, 2 tests fail; with equal RRF weights, 1 fails.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 301 passed. Full suite 385 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 
-### M2: Migration command (Status: IMPLEMENTED)
+### M2: Migration command (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] Migrating a hybrid collection of 3 chunks copies identical IDs, dense vectors, sparse vectors and payloads, and leaves the source with its ColBERT vectors (SEARCH-002); covered by a test in `tests/test_migrate_dense_sparse.py` against Qdrant's in-memory client
@@ -247,7 +247,7 @@ Alternatives considered:
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 306 passed. Full suite 390 passed, 19 failed, 1 collection error; the failures and the error are the same as before.
 - Possible issue in the Docker image: the paperless-filter-or change saw `tests/test_search_eval.py` fail on a `scripts` package name clash when collected together with other unit files there. This test also imports from `scripts`; not checked in the image.
 
-### M3: Maintenance tools use the active collection (Status: IMPLEMENTED)
+### M3: Maintenance tools use the active collection (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `vector_collection_name()` returns `chunks` for `qdrant` and `qdrant-hybrid` and `chunks_dense_sparse` for `qdrant-dense-sparse`; covered by a test
