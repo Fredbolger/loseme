@@ -181,22 +181,75 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Tagged images and release (Status: IMPLEMENTING)
+### M1: Tagged images and release (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] The Compose files take image registry and tag from `LOSEME_REGISTRY` and `LOSEME_TAG`, default to the local `:latest` images, and have no `core` service; `docker compose config` of each file shows `loseme-server:latest` without and `<registry>loseme-server:0.12-<commit>` with the variables (DEPLOY-001)
-- [ ] `scripts/release` refuses a checkout with uncommitted changes and builds nothing; covered by `tests/test_deploy_scripts.py` (DEPLOY-001)
-- [ ] On the dev machine, `scripts/release` against a local registry (`registry:2` on `localhost:5000`) pushes the server, web client and ingest sidecar images tagged `0.12-<commit>`; the registry's tag lists show them, and the worker is tagged `0.12-<commit>` locally but absent from the registry (DEPLOY-001)
+- [x] The Compose files take image registry and tag from `LOSEME_REGISTRY` and `LOSEME_TAG`, default to the local `:latest` images, and have no `core` service; `docker compose config` of each file shows `loseme-server:latest` without and `<registry>loseme-server:0.12-<commit>` with the variables (DEPLOY-001)
+- [x] `scripts/release` refuses a checkout with uncommitted changes and builds nothing; covered by `tests/test_deploy_scripts.py` (DEPLOY-001)
+- [x] On the dev machine, `scripts/release` against a local registry (`registry:2` on `localhost:5000`) pushes the server, web client and ingest sidecar images tagged `0.12-<commit>`; the registry's tag lists show them, and the worker is tagged `0.12-<commit>` locally but absent from the registry (DEPLOY-001)
 
-### M2: Deploy, backup and rollback (Status: PENDING)
+**Implementation Details:**
+- Compose files: `image: ${LOSEME_REGISTRY:-}loseme-server:${LOSEME_TAG:-latest}`,
+  likewise `loseme-client-npm` and `loseme-ingest-sidecar`; the worker
+  `loseme-worker:${LOSEME_TAG:-latest}` without registry. The `core`
+  service and the `depends_on` on it are gone from the server and client
+  files.
+- `scripts/release` reads `.env.deploy` (template `.env.deploy.example`),
+  adds a missing trailing slash to `LOSEME_REGISTRY`, refuses when `git
+  status --porcelain` lists anything (untracked files too, since they could
+  end up in an image), builds server, client and worker files with
+  `LOSEME_COMMIT` and `LOSEME_TAG`, pushes server and client files, and
+  prints the tag on its last line.
+- `tests/test_deploy_scripts.py` (in the unit list): 4 release tests with a
+  fake `docker` (refusal, the exact build and push calls, the trailing
+  slash, a missing registry) and 3 tests of `docker compose config
+  --images` for all three files; all 7 fail or error without the change.
+  Unit suite 414 passed.
+- Real release on the dev machine from 3b01798 against `registry:2` on
+  `localhost:5000` (empty `.env.client` and `.env.worker` created for the
+  build, removed afterwards): tag `0.12-3b01798`; the registry's catalog
+  lists `loseme-server`, `loseme-client-npm` and `loseme-ingest-sidecar`,
+  each with that tag, and not `loseme-worker`, which exists locally as
+  `loseme-worker:0.12-3b01798`. Compressed sizes: server 751 MB, web client
+  246 MB, ingest sidecar 195 MB. Registry and images removed afterwards.
+
+### M2: Deploy, backup and rollback (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `deploy nas <tag>` backs up both volumes before starting the new tag, names the backup after the time and the running tag, writes the tag into the NAS's `.env` and succeeds once `/version` reports it; covered by `tests/test_deploy_scripts.py` (DEPLOY-002)
-- [ ] A tag missing from the registry stops the deploy before anything on the NAS changes; covered by tests (DEPLOY-002)
-- [ ] With 5 backups, a deploy leaves the 5 newest; covered by tests (DEPLOY-002)
-- [ ] When `/version` does not report the tag in time, the deploy fails, shows the server's last log lines and prints `scripts/deploy nas <previous tag> --restore`; covered by tests (DEPLOY-002)
-- [ ] `--restore` unpacks the newest backup of the target tag before the start, and stops without changes when there is none; covered by tests (DEPLOY-003)
-- [ ] README: one-time NAS setup (SSH key and host alias, user in the `docker` group, registry login on both machines, NAS directory with `.env`, `.env.server`, `.env.client`), release, deploy, rollback, pruning old tags
+- [x] `deploy nas <tag>` backs up both volumes before starting the new tag, names the backup after the time and the running tag, writes the tag into the NAS's `.env` and succeeds once `/version` reports it; covered by `tests/test_deploy_scripts.py` (DEPLOY-002)
+- [x] A tag missing from the registry stops the deploy before anything on the NAS changes; covered by tests (DEPLOY-002)
+- [x] With 5 backups, a deploy leaves the 5 newest; covered by tests (DEPLOY-002)
+- [x] When `/version` does not report the tag in time, the deploy fails, shows the server's last log lines and prints `scripts/deploy nas <previous tag> --restore`; covered by tests (DEPLOY-002)
+- [x] `--restore` unpacks the newest backup of the target tag before the start, and stops without changes when there is none; covered by tests (DEPLOY-003)
+- [x] README: one-time NAS setup (SSH key and host alias, user in the `docker` group, registry login on both machines, NAS directory with `.env`, `.env.server`, `.env.client`), release, deploy, rollback, pruning old tags
+
+**Implementation Details:**
+- `scripts/deploy` checks the three pushed images with `docker manifest
+  inspect --insecure` (without `--insecure` the check reported existing
+  tags on a plain-HTTP registry as missing; HTTPS is still tried first),
+  copies both Compose files and `scripts/nas-host.sh` with `scp`, runs the
+  helper over `ssh`, and prints `LOSEME_NAS_URL/version` if set.
+- `scripts/nas-host.sh` runs Compose with both files as one project (name
+  from `COMPOSE_PROJECT_NAME` in the NAS's `.env`, default `loseme`), backs
+  up with `alpine tar czf` of `<project>_metadata` and
+  `<project>_qdrant_data` mounted read-only, restores by emptying both
+  volumes and unpacking. A first deploy (no `LOSEME_TAG` in `.env`) makes
+  no backup. Wait, poll interval, backups kept and the version URL can be
+  overridden (`LOSEME_DEPLOY_WAIT_SECONDS`, `LOSEME_DEPLOY_POLL_SECONDS`,
+  `LOSEME_KEEP_BACKUPS`, `LOSEME_VERSION_URL`), used by the tests.
+- 9 deploy tests in `tests/test_deploy_scripts.py` run `scripts/deploy`
+  end to end with fake `docker`, `ssh` (runs the command locally), `scp`
+  (copies into a local NAS directory) and `curl`: order pull < down <
+  backup < up, backup name, tag in `.env` with other lines kept, default
+  tag, missing tag, pruning to 5, timeout with log lines and rollback
+  command, first deploy, restore order backup < restore < up with the
+  newest matching backup, restore without backup, rollback without
+  restore. All 9 error without the scripts. Unit suite 423 passed.
+- The real `tar` commands were run on throwaway Docker volumes: the
+  restore brought back the backed-up database, removed a file added after
+  the backup and kept dotfiles.
+- README section "Releasing and Deploying to the NAS" (written at the
+  user's request while M1 was building).
 
 ### M3: First deploy to the NAS (Status: PENDING)
 

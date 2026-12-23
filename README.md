@@ -242,6 +242,163 @@ sets the values for BGE-M3 with the semantic chunker.
 
 ---
 
+## Releasing and Deploying to the NAS
+
+The production server runs on the always-on NAS; development and the GPU
+worker stay on MasterMind (decision `NO-TICKET.nas-deployment`). Images are
+built and tested on MasterMind, tagged `<VERSION>-<commit>` (e.g.
+`0.12-4d56f41`) and pushed to the Gitea container registry; the NAS only
+pulls and runs them. Requirements: `develop/specs/deployment.md`.
+
+| Machine | Runs | Images |
+|---|---|---|
+| MasterMind | development stack, GPU worker, `scripts/release`, `scripts/deploy` | builds all four; the worker is tagged locally and never pushed |
+| NAS (Docker in the OpenMediaVault VM) | server, Qdrant, web client, ingest sidecar | pulls server, web client and ingest sidecar from the registry, Qdrant from Docker Hub |
+
+### One-time setup
+
+**1. Registry login (both machines).** Gitea's container registry lives at
+the Gitea host (images like `<gitea host>/<owner>/loseme-server`). Create a
+Gitea access token with the *package* scope (read and write on MasterMind,
+read on the NAS) and log in once on each machine:
+
+```bash
+docker login <gitea host>     # your Gitea user name, the token as password
+```
+
+Docker accepts only HTTPS registries unless the host is listed under
+`insecure-registries` in `/etc/docker/daemon.json`.
+
+**2. SSH from MasterMind to the NAS's Docker host.** A deploy runs one
+script on the NAS over SSH, as a user that may run Docker there:
+
+```bash
+# on MasterMind
+ssh-keygen -t ed25519                 # if there is no key yet
+ssh-copy-id <user>@<omv-vm-address>
+# add to ~/.ssh/config:
+#   Host nas
+#     HostName <omv-vm-address>
+#     User <user>
+
+# on the NAS (OpenMediaVault VM)
+sudo usermod -aG docker <user>        # log in again afterwards
+
+# check from MasterMind
+ssh nas docker ps
+```
+
+**3. Directory on the NAS.** Holds the Compose files and the helper script
+(copied by every deploy), the env files and the backups. Put it on a data
+disk with a few GB free (about 1 GB per backup, 5 kept, plus the images):
+
+```bash
+ssh nas mkdir -p /srv/loseme/backups
+scp .env.server.example nas:/srv/loseme/.env.server
+scp .env.client.example nas:/srv/loseme/.env.client
+ssh nas      # then create /srv/loseme/.env and edit the two env files there
+```
+
+`/srv/loseme/.env` (read by Compose itself):
+
+| Variable | Value |
+|---|---|
+| `COMPOSE_PROJECT_NAME` | `loseme`, so the volume names do not depend on the directory |
+| `LOSEME_REGISTRY` | the registry prefix ending in a slash, as in `.env.deploy` |
+| `LOSEME_TAG` | written by every deploy; leave it out at first |
+| `LOSEME_HOST_ROOT` | the NAS folder with the files to index (mounted at `/mnt/userdata`) |
+
+In `.env.server` set at least `LOSEME_API_KEY`, `LOSEME_DEVICE_ID`, and
+`LOSEME_EMBEDDING_MODEL` and `LOSEME_CHUNKER` equal to the worker's;
+`LOSEME_LLM_URL` should point at Ollama on MasterMind. In `.env.client` set
+`LOSEME_API_URL` to the NAS server (`http://<nas>:8000`), the same
+`LOSEME_API_KEY`, and `LOSEME_HOST_ROOT`. These files hold secrets and stay
+on the NAS.
+
+**4. `.env.deploy` on MasterMind** (git-ignored):
+
+```bash
+cp .env.deploy.example .env.deploy
+```
+
+| Variable | Description |
+|---|---|
+| `LOSEME_REGISTRY` | registry prefix ending in a slash: `<gitea host>/<owner>/` |
+| `LOSEME_NAS_SSH` | SSH host alias of the NAS (`nas` above) |
+| `LOSEME_NAS_DIR` | the directory from step 3 (`/srv/loseme`) |
+| `LOSEME_NAS_URL` | the NAS server's URL for the version check (`http://<nas>:8000`) |
+
+### Releasing
+
+Commit everything, then on MasterMind:
+
+```bash
+scripts/release        # last line: the tag, e.g. 0.12-4d56f41
+```
+
+It refuses to run with uncommitted or untracked files (the commit in the tag
+must describe the image), builds the server, web client, ingest sidecar and
+worker images with `LOSEME_COMMIT` and `LOSEME_TAG`, and pushes all but the
+worker. A release deploys nothing. `VERSION` is bumped when a change is
+completed (`develop/WORKFLOW.md`); releases in between differ by commit.
+
+To run the released worker on MasterMind:
+
+```bash
+LOSEME_TAG=0.12-4d56f41 docker compose -f docker-compose.worker.yml up -d
+```
+
+The development stack on MasterMind keeps building and running `:latest`
+(`docker compose -f … up -d --build` without `LOSEME_TAG`).
+
+### Deploying
+
+```bash
+scripts/deploy nas                 # the tag of the current checkout
+scripts/deploy nas 0.12-4d56f41    # a specific tag
+```
+
+The deploy stops before changing anything if the registry lacks the tag.
+Otherwise, on the NAS, it pulls the images, stops the stack (about a minute
+of downtime), backs up the `metadata` and `qdrant_data` volumes to
+`backups/<UTC time>-<running tag>.tar.gz` (the 5 newest are kept), writes the
+tag into `.env`, starts the stack and waits up to 5 minutes until
+`GET /version` reports the tag's version and commit. If it does not, it
+shows the server's last log lines and the rollback command, and fails; it
+never rolls back on its own. Database migrations run when the new server
+starts.
+
+What runs where:
+
+```bash
+curl -s http://<nas>:8000/version      # version, commit and protocol on the NAS
+ssh nas ls /srv/loseme/backups         # backups, named after the tag that was running
+```
+
+### Rolling back
+
+```bash
+scripts/deploy nas 0.12-4d56f41              # images only; the data stays
+scripts/deploy nas 0.12-4d56f41 --restore    # also the data from before the newer version
+```
+
+Deploying an earlier tag switches the images back. If the newer version
+migrated the database (see [Migrations](#migrations)), the older server may
+not read it: add `--restore`, which unpacks the newest backup taken while
+that tag was running. Whatever was indexed since that backup is lost. A
+rollback makes a backup first, like every deploy, so it can be undone too.
+
+### Housekeeping
+
+- Old tags in the registry: Gitea's package cleanup rules (user or
+  organization settings, *Packages*), e.g. keep the 10 newest versions.
+- Old images on the NAS: `ssh nas docker image prune -a --filter until=720h`
+  removes images unused for 30 days; keep those of tags you may roll back to.
+- Build cache on MasterMind: `docker builder prune`.
+- Backups beyond the 5 newest are deleted by the deploy itself.
+
+---
+
 ## CLI Usage
 
 The CLI runs inside the client container (or locally with `poetry run python -m client.cli.main`).

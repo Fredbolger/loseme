@@ -4,6 +4,12 @@ DEPLOY-001: scripts/release refuses uncommitted changes, builds four images
 tagged <VERSION>-<commit> and pushes all but the worker. The scripts run in
 a temporary git repository with a fake `docker` on PATH that logs its calls
 and the image variables it was given.
+
+DEPLOY-002, DEPLOY-003: scripts/deploy checks the registry, copies the
+Compose files and scripts/nas-host.sh to the NAS directory and runs it
+there. Fake `scp` copies into a local "NAS" directory, fake `ssh` runs the
+command locally, fake `docker` logs its calls (and writes the backup file a
+`tar czf` would), fake `curl` answers `/version` from a file.
 """
 import os
 import shutil
@@ -160,3 +166,231 @@ class TestComposeImages:
     def test_no_core_service(self, compose_dir):
         for name in COMPOSE_FILES:
             assert "core:" not in (compose_dir / name).read_text().replace("loseme_core", "")
+
+
+# --- DEPLOY-002, DEPLOY-003: deploy, backup, rollback -------------------------
+
+FAKE_DEPLOY_DOCKER = """#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_LOG"
+if [ "$1" = manifest ]; then
+  case "$*" in *"$FAKE_MISSING_TAG"*) [ -n "$FAKE_MISSING_TAG" ] && exit 1 ;; esac
+fi
+if [ "$1" = run ]; then
+  for arg in "$@"; do
+    case "$arg" in /out/*.tar.gz) touch "$FAKE_NAS_DIR/backups/${arg#/out/}" ;; esac
+  done
+fi
+if [ "$1" = compose ] && [[ " $* " == *" logs "* ]]; then
+  echo "server | model loading failed"
+fi
+exit 0
+"""
+
+FAKE_SSH = """#!/usr/bin/env bash
+echo "ssh $*" >> "$FAKE_LOG"
+shift
+bash -c "$*"
+"""
+
+FAKE_SCP = """#!/usr/bin/env bash
+echo "scp $*" >> "$FAKE_LOG"
+args=()
+for a in "$@"; do [ "$a" = -q ] || args+=("$a"); done
+dest="${args[-1]#*:}"
+unset 'args[-1]'
+cp "${args[@]}" "$dest"
+"""
+
+FAKE_CURL = """#!/usr/bin/env bash
+cat "$FAKE_VERSION_FILE" 2>/dev/null || exit 7
+"""
+
+OLD_TAG = "0.12-4d56f41"
+NEW_TAG = "0.13-9b6f55d"
+
+
+def _exe(path, text):
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+@pytest.fixture
+def deploy_env(tmp_path):
+    """A checkout with the deploy scripts, a NAS directory running OLD_TAG, fakes on PATH."""
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    for name in ("scripts/deploy", "scripts/nas-host.sh", *COMPOSE_FILES):
+        shutil.copy(REPO / name, repo / name)
+    (repo / "VERSION").write_text("0.13\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+
+    nas = tmp_path / "nas"
+    (nas / "backups").mkdir(parents=True)
+    (nas / ".env").write_text(f"COMPOSE_PROJECT_NAME=loseme\nLOSEME_HOST_ROOT=/srv/files\nLOSEME_TAG={OLD_TAG}\n")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _exe(bin_dir / "docker", FAKE_DEPLOY_DOCKER)
+    _exe(bin_dir / "ssh", FAKE_SSH)
+    _exe(bin_dir / "scp", FAKE_SCP)
+    _exe(bin_dir / "curl", FAKE_CURL)
+
+    log = tmp_path / "calls.log"
+    log.touch()
+    version_file = tmp_path / "version.json"
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("LOSEME_")},
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_LOG": str(log), "FAKE_NAS_DIR": str(nas), "FAKE_VERSION_FILE": str(version_file),
+        "FAKE_MISSING_TAG": "",
+        "LOSEME_REGISTRY": "registry.lan/owner/", "LOSEME_NAS_SSH": "nas", "LOSEME_NAS_DIR": str(nas),
+        "LOSEME_DEPLOY_WAIT_SECONDS": "1", "LOSEME_DEPLOY_POLL_SECONDS": "0.1",
+    }
+
+    class Env:
+        pass
+    e = Env()
+    e.repo, e.nas, e.log, e.env, e.version_file = repo, nas, log, env, version_file
+
+    def serve(tag):
+        version, commit = tag.split("-")
+        version_file.write_text(f'{{"version":"{version}","commit":"{commit}","protocol":1}}')
+    e.serve = serve
+
+    def run(*args, **extra):
+        result = subprocess.run(["bash", str(repo / "scripts/deploy"), *args], cwd=repo,
+                                capture_output=True, text=True, env={**env, **extra})
+        return result, log.read_text().splitlines()
+    e.run = run
+    e.backups = lambda: sorted(p.name for p in (nas / "backups").iterdir())
+    e.tag_in_env = lambda: [l for l in (nas / ".env").read_text().splitlines() if l.startswith("LOSEME_TAG=")]
+    return e
+
+
+def _index(calls, fragment):
+    return next(i for i, call in enumerate(calls) if fragment in call)
+
+
+class TestDeploy:
+
+    def test_backs_up_then_starts_the_new_tag(self, deploy_env):
+        deploy_env.serve(NEW_TAG)
+
+        result, calls = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert f"deployed {NEW_TAG}" in result.stdout
+        backups = deploy_env.backups()
+        assert len(backups) == 1 and backups[0].endswith(f"-{OLD_TAG}.tar.gz")
+        assert deploy_env.tag_in_env() == [f"LOSEME_TAG={NEW_TAG}"]
+        assert "LOSEME_HOST_ROOT=/srv/files" in (deploy_env.nas / ".env").read_text()
+        pull, down = _index(calls, " pull"), _index(calls, " down")
+        backup, up = _index(calls, "tar czf"), _index(calls, " up -d")
+        assert pull < down < backup < up
+        assert "loseme_metadata:/backup/metadata:ro" in calls[backup]
+        assert "loseme_qdrant_data:/backup/qdrant_data:ro" in calls[backup]
+        # The Compose files and the helper were copied to the NAS.
+        for name in ("docker-compose.server.yml", "docker-compose.client.yml", "nas-host.sh"):
+            assert (deploy_env.nas / name).exists()
+
+    def test_defaults_to_the_tag_of_the_checkout(self, deploy_env):
+        commit = _commit(deploy_env.repo)
+        deploy_env.serve(f"0.13-{commit}")
+
+        result, _ = deploy_env.run("nas")
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert deploy_env.tag_in_env() == [f"LOSEME_TAG=0.13-{commit}"]
+
+    def test_missing_tag_changes_nothing(self, deploy_env):
+        env_before = (deploy_env.nas / ".env").read_text()
+
+        result, calls = deploy_env.run("nas", NEW_TAG, FAKE_MISSING_TAG=NEW_TAG)
+
+        assert result.returncode != 0
+        assert "not in the registry" in result.stderr
+        assert not any(c.startswith(("ssh", "scp")) for c in calls)
+        assert not any(c.startswith("docker compose") for c in calls)
+        assert deploy_env.backups() == []
+        assert (deploy_env.nas / ".env").read_text() == env_before
+
+    def test_keeps_the_five_newest_backups(self, deploy_env):
+        for day in range(1, 6):
+            (deploy_env.nas / "backups" / f"2026120{day}T000000Z-0.11-aaaaaaa.tar.gz").touch()
+        deploy_env.serve(NEW_TAG)
+
+        result, _ = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        backups = deploy_env.backups()
+        assert len(backups) == 5
+        assert "20261201T000000Z-0.11-aaaaaaa.tar.gz" not in backups
+        assert any(b.endswith(f"-{OLD_TAG}.tar.gz") for b in backups)
+
+    def test_timeout_shows_logs_and_the_rollback_command(self, deploy_env):
+        deploy_env.serve(OLD_TAG)   # the new server never reports its version
+
+        result, calls = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode != 0
+        assert f"did not report {NEW_TAG}" in result.stderr
+        assert "model loading failed" in result.stderr
+        assert f"scripts/deploy nas {OLD_TAG} --restore" in result.stderr
+        assert any("logs --tail 30 server" in c for c in calls)
+
+    def test_first_deploy_makes_no_backup(self, deploy_env):
+        (deploy_env.nas / ".env").write_text("COMPOSE_PROJECT_NAME=loseme\n")
+        deploy_env.serve(NEW_TAG)
+
+        result, calls = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert deploy_env.backups() == []
+        assert not any("tar czf" in c for c in calls)
+        assert deploy_env.tag_in_env() == [f"LOSEME_TAG={NEW_TAG}"]
+
+
+class TestRollback:
+
+    def test_restore_unpacks_the_newest_backup_of_the_target_tag(self, deploy_env):
+        # The NAS runs NEW_TAG, deployed over OLD_TAG, which left two backups.
+        (deploy_env.nas / ".env").write_text(f"COMPOSE_PROJECT_NAME=loseme\nLOSEME_TAG={NEW_TAG}\n")
+        (deploy_env.nas / "backups" / f"20261220T000000Z-{OLD_TAG}.tar.gz").touch()
+        (deploy_env.nas / "backups" / f"20261222T000000Z-{OLD_TAG}.tar.gz").touch()
+        deploy_env.serve(OLD_TAG)
+
+        result, calls = deploy_env.run("nas", OLD_TAG, "--restore")
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        backup, restore, up = _index(calls, "tar czf"), _index(calls, "tar xzf"), _index(calls, " up -d")
+        assert backup < restore < up
+        assert f"/in/20261222T000000Z-{OLD_TAG}.tar.gz" in calls[restore]
+        assert "loseme_metadata:/restore/metadata" in calls[restore]
+        assert "loseme_qdrant_data:/restore/qdrant_data" in calls[restore]
+        assert any(b.endswith(f"-{NEW_TAG}.tar.gz") for b in deploy_env.backups())
+        assert deploy_env.tag_in_env() == [f"LOSEME_TAG={OLD_TAG}"]
+
+    def test_restore_without_a_backup_changes_nothing(self, deploy_env):
+        (deploy_env.nas / ".env").write_text(f"COMPOSE_PROJECT_NAME=loseme\nLOSEME_TAG={NEW_TAG}\n")
+        env_before = (deploy_env.nas / ".env").read_text()
+
+        result, calls = deploy_env.run("nas", OLD_TAG, "--restore")
+
+        assert result.returncode != 0
+        assert f"no backup taken while {OLD_TAG}" in result.stderr
+        assert not any(c.startswith(("docker compose", "docker run")) for c in calls)
+        assert (deploy_env.nas / ".env").read_text() == env_before
+        assert deploy_env.backups() == []
+
+    def test_rollback_without_restore_keeps_the_data(self, deploy_env):
+        (deploy_env.nas / ".env").write_text(f"COMPOSE_PROJECT_NAME=loseme\nLOSEME_TAG={NEW_TAG}\n")
+        (deploy_env.nas / "backups" / f"20261222T000000Z-{OLD_TAG}.tar.gz").touch()
+        deploy_env.serve(OLD_TAG)
+
+        result, calls = deploy_env.run("nas", OLD_TAG)
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert not any("tar xzf" in c for c in calls)
+        assert deploy_env.tag_in_env() == [f"LOSEME_TAG={OLD_TAG}"]

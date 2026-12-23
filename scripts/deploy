@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Deploy (DEPLOY-002, DEPLOY-003): switch the NAS to a released tag.
+#
+#   scripts/deploy nas                      the tag of the current checkout
+#   scripts/deploy nas <tag>                a tag pushed by scripts/release
+#   scripts/deploy nas <tag> --restore      also restore the data from the
+#                                           newest backup taken while <tag> ran
+#
+# Checks that the registry has the tag, copies the Compose files and
+# scripts/nas-host.sh to the NAS and runs it there over SSH; that script
+# backs up, switches and waits for GET /version. Settings: .env.deploy (see
+# .env.deploy.example and the README).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+die() { echo "deploy: $*" >&2; exit 1; }
+
+if [ -f .env.deploy ]; then
+  set -a; . ./.env.deploy; set +a
+fi
+
+[ "${1:-}" = nas ] || die "usage: scripts/deploy nas [tag] [--restore]"
+shift
+tag=
+restore=
+for arg in "$@"; do
+  case "$arg" in
+    --restore) restore=--restore ;;
+    -*) die "unknown option $arg" ;;
+    *) tag=$arg ;;
+  esac
+done
+if [ -z "$tag" ]; then
+  tag="$(tr -d '[:space:]' < VERSION)-$(git rev-parse --short HEAD)"
+fi
+
+: "${LOSEME_REGISTRY:?deploy: set LOSEME_REGISTRY in .env.deploy}"
+: "${LOSEME_NAS_SSH:?deploy: set LOSEME_NAS_SSH in .env.deploy}"
+: "${LOSEME_NAS_DIR:?deploy: set LOSEME_NAS_DIR in .env.deploy}"
+case "$LOSEME_REGISTRY" in */) ;; *) LOSEME_REGISTRY="$LOSEME_REGISTRY/" ;; esac
+
+for image in loseme-server loseme-client-npm loseme-ingest-sidecar; do
+  # --insecure: also a registry on plain HTTP in the LAN (HTTPS is tried first).
+  docker manifest inspect --insecure "$LOSEME_REGISTRY$image:$tag" > /dev/null 2>&1 ||
+    die "$LOSEME_REGISTRY$image:$tag is not in the registry (run scripts/release first); nothing changed"
+done
+
+echo "deploy: $tag to $LOSEME_NAS_SSH:$LOSEME_NAS_DIR" >&2
+scp -q docker-compose.server.yml docker-compose.client.yml scripts/nas-host.sh \
+  "$LOSEME_NAS_SSH:$LOSEME_NAS_DIR/"
+ssh "$LOSEME_NAS_SSH" "bash '$LOSEME_NAS_DIR/nas-host.sh' deploy '$tag' $restore"
+
+if [ -n "${LOSEME_NAS_URL:-}" ]; then
+  echo "deploy: $LOSEME_NAS_URL/version from here: $(curl -fsS "$LOSEME_NAS_URL/version" 2>&1 || true)" >&2
+fi
