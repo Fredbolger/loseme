@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Show what waits for embedding
-status: in-progress
+status: implemented
 scope: all
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md]
@@ -194,12 +194,12 @@ Alternatives considered:
   and 1 collection error unchanged.
 - README: the queue paragraph mentions `GET /embedding/status`.
 
-### M2: Backlog in the web client (Status: PARTIALLY_DONE)
+### M2: Backlog in the web client (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] The dashboard tile shows waiting and embedding parts and the time of the last claim, or that no worker asked since the server started (QUEUE-008); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`
 - [x] A run card shows "Waiting for embedding: N" and "Failed: N" as in RUNS-004's scenarios, and neither for a completed run without failed parts (RUNS-004); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`, the rendering checked with `tsc`
-- [ ] On MasterMind, with the worker stopped, a scan of a new file shows the run as waiting for embedding and the dashboard counts the part; after the worker starts, both clear within a minute (QUEUE-008, RUNS-004) (manual)
+- [x] On MasterMind, with the worker stopped, a scan of a new file shows the run as waiting for embedding and the dashboard counts the part; after the worker starts, both clear within a minute (QUEUE-008, RUNS-004) (manual)
 
 **Implementation Details:**
 - `lib/embedding-backlog.ts`: `backlogTile` (value: waiting parts; detail:
