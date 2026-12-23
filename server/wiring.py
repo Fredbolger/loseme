@@ -1,5 +1,6 @@
 from loseme_core.config import CHUNKER_TYPE, EMBEDDING_MODEL, VECTOR_STORAGE 
 
+import functools
 import logging
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,13 @@ def build_chunker():
 
     raise ValueError(f"Unknown chunker type {CHUNKER_TYPE}")
 
+@functools.cache
 def build_embedding_provider():
+    """Return the process-wide embedding provider, built on first use.
+
+    Cached because each provider loads the model (BGE-M3: about 0.9 s and
+    2 GB); every caller shares one instance.
+    """
     if EMBEDDING_MODEL.startswith("sentence-transformer:"):
         from pipeline.embeddings.sentence_transformer import SentenceTransformerEmbeddingProvider
         logger.info(f"Using SentenceTransformer embedding model: {EMBEDDING_MODEL}")
@@ -35,6 +42,14 @@ def build_embedding_provider():
 
     raise ValueError(f"Unknown embedding model {EMBEDDING_MODEL}")
 
+def vector_collection_name() -> str:
+    """Qdrant collection of the configured storage mode (SEARCH-003)."""
+    if VECTOR_STORAGE == "qdrant-dense-sparse":
+        from storage.vector_db.qdrant_store_dense_sparse import COLLECTION
+        return COLLECTION
+    return "chunks"
+
+
 def build_vector_store(client):
     if VECTOR_STORAGE == "in-memory":
         from storage.vector_db.in_memory import InMemoryVectorStore
@@ -48,5 +63,11 @@ def build_vector_store(client):
             raise ValueError("Qdrant hybrid storage requires 'hybrid' embedding model")
         from storage.vector_db.qdrant_store_hybrid import QdrantVectorStoreHybrid
         return  QdrantVectorStoreHybrid(client)
+    elif VECTOR_STORAGE == "qdrant-dense-sparse":
+        # Dense + sparse vectors need BGE-M3 as well (SEARCH-001)
+        if EMBEDDING_MODEL not in ["bge-m3"]:
+            raise ValueError("Qdrant dense-sparse storage requires the 'bge-m3' embedding model")
+        from storage.vector_db.qdrant_store_dense_sparse import QdrantVectorStoreDenseSparse
+        return QdrantVectorStoreDenseSparse(client)
 
     raise ValueError(f"Unknown vector storage type {VECTOR_STORAGE}")

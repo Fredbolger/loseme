@@ -1,0 +1,17 @@
+.git
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.venv
+venv
+node_modules
+dist
+build
+.cache
+*.egg-info
+
+# Never send env files (secrets) to the Docker daemon
+.env
+.env.*
+!.env.*.example

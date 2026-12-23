@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Release (DEPLOY-001): build the server, web client, ingest sidecar and
+# worker images tagged <VERSION>-<commit> and push all but the worker to
+# the registry. Run on MasterMind from a checkout without uncommitted
+# changes. Settings: .env.deploy (see .env.deploy.example).
+#
+#   scripts/release            prints the tag on its last line
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -f .env.deploy ]; then
+  set -a; . ./.env.deploy; set +a
+fi
+: "${LOSEME_REGISTRY:?release: set LOSEME_REGISTRY in .env.deploy}"
+# Image names carry no scheme (Docker chooses HTTPS itself), and end in a slash.
+LOSEME_REGISTRY=${LOSEME_REGISTRY#http://}
+LOSEME_REGISTRY=${LOSEME_REGISTRY#https://}
+case "$LOSEME_REGISTRY" in */) ;; *) LOSEME_REGISTRY="$LOSEME_REGISTRY/" ;; esac
+
+dirty=$(git status --porcelain)
+if [ -n "$dirty" ]; then
+  echo "release: uncommitted changes, nothing built:" >&2
+  echo "$dirty" >&2
+  exit 1
+fi
+
+commit=$(git rev-parse --short HEAD)
+tag="$(tr -d '[:space:]' < VERSION)-$commit"
+export LOSEME_REGISTRY LOSEME_COMMIT="$commit" LOSEME_TAG="$tag"
+
+echo "release: building $tag" >&2
+docker compose -f docker-compose.server.yml build server
+docker compose -f docker-compose.client.yml build
+docker compose -f docker-compose.worker.yml build
+
+echo "release: pushing $tag to $LOSEME_REGISTRY" >&2
+docker compose -f docker-compose.server.yml push server
+docker compose -f docker-compose.client.yml push
+
+echo "$tag"

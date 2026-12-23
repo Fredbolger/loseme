@@ -33,6 +33,8 @@ UNIT_FILES="
   tests/test_ids.py
   tests/test_chunkers.py
   tests/test_vector_store.py
+  tests/test_migrate_dense_sparse.py
+  tests/test_eval_variants.py
   tests/test_embeddings.py
   tests/test_extractors.py
   tests/test_metadata_db.py
@@ -40,6 +42,16 @@ UNIT_FILES="
   tests/test_scope_models.py
   tests/test_cache.py
   tests/test_docker_path_translation.py
+  tests/test_search_eval.py
+  tests/test_search_dedup.py
+  tests/test_embedding_leases.py
+  tests/test_embedding_worker.py
+  tests/test_queue_skip.py
+  tests/test_server_without_embedding.py
+  tests/test_embedding_status.py
+  tests/test_version.py
+  tests/test_deploy_scripts.py
+  tests/test_paperless_filters.py
 "
 
 INTEGRATION_FILES="

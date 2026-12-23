@@ -118,7 +118,8 @@ def get_chunk_distribution(chunker_name: str = None):
         return cached
 
     client = QdrantClient(url=os.getenv("QDRANT_URL", "http://qdrant:6333"))
-    COLLECTION = "chunks"
+    from wiring import vector_collection_name
+    COLLECTION = vector_collection_name()
 
     # We also need source_path to compute chunks-per-doc
     char_lens = []

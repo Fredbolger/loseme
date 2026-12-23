@@ -22,6 +22,9 @@ class BGEM3EmbeddingProvider(EmbeddingProvider):
         with torch.no_grad():
             embedding = self.model.encode(
                 [text],
+                # One text per call: without this, FlagEmbedding's batch-size
+                # probe runs the model on 256 copies of the text first.
+                batch_size=1,
                 return_dense=True,
                 return_sparse=True,
                 return_colbert_vecs=True,
@@ -35,6 +38,9 @@ class BGEM3EmbeddingProvider(EmbeddingProvider):
         with torch.no_grad(): 
             embedding = self.model.encode(
                 [text],
+                # One text per call: without this, FlagEmbedding's batch-size
+                # probe runs the model on 256 copies of the text first.
+                batch_size=1,
                 return_dense=True,
                 return_sparse=True,
                 return_colbert_vecs=True,

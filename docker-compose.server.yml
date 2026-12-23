@@ -1,42 +1,32 @@
 services:
-  core:
-    build:
-      context: ./core
-      dockerfile: Dockerfile
-    image: loseme-core:latest
-
+  # CPU only: the server embeds search queries; documents are embedded by
+  # the GPU worker (docker-compose.worker.yml).
   server:
-    runtime: nvidia
     build:
       context: .
       dockerfile: server/Dockerfile
-    image: loseme-server:latest
+      args:
+        LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}  # VER-001: LOSEME_COMMIT=$(git rev-parse --short HEAD)
+    # DEPLOY-001: LOSEME_REGISTRY (e.g. "<gitea host>/<owner>/") and LOSEME_TAG
+    # come from the release or the NAS's .env; unset, the local :latest image.
+    image: ${LOSEME_REGISTRY:-}loseme-server:${LOSEME_TAG:-latest}
     ports:
       - "8000:8000"
     environment:
       - QDRANT_URL=http://qdrant:6333
       - LOSEME_DEVICE_ID=${LOSEME_DEVICE_ID:-server}
-      - LOSEME_CONTAINER_ROOT=${LOSEME_CONTAINER_ROOT:-}
       - HF_HOME=/root/.cache/huggingface
       - TRANSFORMERS_CACHE=/root/.cache/huggingface
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=all
+      # No GPU in this container, whatever .env.server says.
+      - LOSEME_USE_CUDA=false
     volumes:
       - metadata:/var/lib/loseme/metadata
       - hf_cache:/root/.cache/huggingface
-      # Mount shared/NAS storage here if the server can reach it directly.
-      # Example: - /mnt/nas:/mnt/userdata
+      - ${LOSEME_HOST_ROOT}:/mnt/userdata
     command: uvicorn api.app.main:app --host 0.0.0.0 --port 8000 --log-level info
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - capabilities: [gpu]
     depends_on:
       qdrant:
         condition: service_healthy
-      core:
-        condition: service_completed_successfully
     env_file:
       - .env.server
 
@@ -48,10 +38,10 @@ services:
       - qdrant_data:/qdrant/storage
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333' 2>/dev/null || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 30s
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
 
 
 volumes:

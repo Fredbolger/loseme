@@ -1,21 +1,36 @@
 services:
-  core:
-    build:
-      context: ./core
-      dockerfile: Dockerfile
-    image: loseme-core:latest
-
   client:
     build:
       context: .
-      dockerfile: client/Dockerfile
-    image: loseme-client:latest
+      dockerfile: client/npm/Dockerfile
+      args:
+        LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}
+    # DEPLOY-001: registry and tag from the environment, see docker-compose.server.yml.
+    image: ${LOSEME_REGISTRY:-}loseme-client-npm:${LOSEME_TAG:-latest}
     ports:
-      - "3000:3000"
+      - "${LOSEME_CLIENT_PORT:-3000}:3000"   # host port configurable, e.g. on the NAS
     env_file:
-      .env.client
+      - .env.client
+    environment:
+      - NODE_ENV=production
     volumes:
       - ${LOSEME_HOST_ROOT}:/mnt/userdata
     depends_on:
-      core:
-        condition: service_completed_successfully
+      ingest-sidecar:
+        condition: service_started
+
+  # Ingest sidecar - Python service for file ingestion
+  # Runs the legacy Python client code for filesystem/thunderbird ingestion
+  ingest-sidecar:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    image: ${LOSEME_REGISTRY:-}loseme-ingest-sidecar:${LOSEME_TAG:-latest}
+    ports:
+      - "${LOSEME_SIDECAR_PORT:-3001}:3000"  # the web client reaches it inside the Compose network
+    env_file:
+      - .env.client
+    environment:
+      - PYTHONPATH=/app
+    volumes:
+      - ${LOSEME_HOST_ROOT}:/mnt/userdata

@@ -1,5 +1,5 @@
 from pathlib import Path
-from loseme_core.path_translation import host_path_to_container
+from loseme_core.docker_path_translation import host_path_to_container
 from preview.registry import PreviewGenerator, preview_registry
 from preview.models import PreviewResult
 

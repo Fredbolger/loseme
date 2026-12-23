@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from storage.metadata_db.db import execute, fetch_one, fetch_all
+from storage.metadata_db.db import execute, fetch_one, fetch_all, get_connection
 from loseme_core.models import IndexingRun, IndexingScope
 from .models import StoredScope
 import logging
@@ -73,13 +73,11 @@ def create_run(
     )
 
 def delete_run(run_id: str) -> None:
-    execute(
-        """
-        DELETE FROM indexing_runs
-        WHERE id = ?
-        """,
-        (run_id,),
-    )
+    """Delete a run and its queued parts (RUNS-005)."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM document_parts_queue WHERE run_id = ?", (run_id,))
+        conn.execute("DELETE FROM indexing_runs WHERE id = ?", (run_id,))
+        conn.commit()
 
 def is_discovering(run_id: str) -> bool:
     row = fetch_one(
@@ -192,9 +190,12 @@ def load_latest_run_by_type(
 
 def clear_all_runs() -> None:
     """
-    Clear all indexing runs from the database. Use with caution.
+    Clear all indexing runs and their queued parts (RUNS-005). Use with caution.
     """
-    execute("DELETE FROM indexing_runs")
+    with get_connection() as conn:
+        conn.execute("DELETE FROM document_parts_queue")
+        conn.execute("DELETE FROM indexing_runs")
+        conn.commit()
 
 # ----------------------------
 # Updates
@@ -374,6 +375,20 @@ def set_run_resume(run_id: str) -> None:
         """,
         (_now(), run_id)
     )
+
+def set_force_reprocess(run_id: str, force_reprocess: bool) -> None:
+    """Remember whether the run re-processes unchanged parts, so the skip
+    check at claim time honours it (QUEUE-004)."""
+    execute(
+        "UPDATE indexing_runs SET force_reprocess = ?, updated_at = ? WHERE id = ?",
+        (1 if force_reprocess else 0, _now(), run_id),
+    )
+
+
+def get_force_reprocess(run_id: str) -> bool:
+    row = fetch_one("SELECT force_reprocess FROM indexing_runs WHERE id = ?", (run_id,))
+    return bool(row[0]) if row is not None else False
+
 
 def increment_discovered_count(run_id: str, count: int = 1) -> None:
     # Check if the document has already been discovered in this run

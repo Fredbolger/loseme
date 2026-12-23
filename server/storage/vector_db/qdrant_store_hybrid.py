@@ -13,10 +13,12 @@ from loseme_core.models import Chunk
 from wiring import build_embedding_provider
 from loseme_core.domain import EmbeddingOutput
 from storage.vector_db.vector_store import VectorStore
+from storage.vector_db.sparse import to_qdrant_sparse
 from storage.metadata_db.db import get_connection
 from storage.vector_db.migrations import run_vector_migrations
 
 COLLECTION = "chunks"
+CENTEROIDS_COLLECTION = "centroids"
 VECTOR_SIZE = build_embedding_provider().dimension()
 
 logger = logging.getLogger(__name__)
@@ -59,6 +61,19 @@ class QdrantVectorStoreHybrid(VectorStore):
                         index=SparseIndexParams(
                             on_disk=True,
                         ),
+                    ),
+                },
+            )
+        try: 
+            self.client.get_collection(CENTEROIDS_COLLECTION)
+        except UnexpectedResponse:
+            logger.info(f"Creating Qdrant collection '{CENTEROIDS_COLLECTION}' with vector size {VECTOR_SIZE}")
+            self.client.create_collection(
+                collection_name=CENTEROIDS_COLLECTION,
+                vectors_config={
+                    "dense": VectorParams(
+                    size=VECTOR_SIZE,
+                    distance=Distance.COSINE,
                     ),
                 },
             )
@@ -110,26 +125,7 @@ class QdrantVectorStoreHybrid(VectorStore):
     
     def create_sparse_vector(self, sparse_data):
         """Convert BGE-M3 sparse output to Qdrant sparse vector format"""
-        sparse_indices = []
-        sparse_values = []
-
-        for key, value in sparse_data.items():
-            # Only process positive values
-            if float(value) > 0:
-                # Handle string keys
-                if isinstance(key, str):
-                    if key.isdigit():
-                        key = int(key)
-                    else:
-                        continue
-
-                sparse_indices.append(key)
-                sparse_values.append(float(value))
-
-        return SparseVector(
-            indices=sparse_indices,
-            values=sparse_values
-        )
+        return to_qdrant_sparse(sparse_data)
 
 
     def search(
@@ -238,6 +234,7 @@ class QdrantVectorStoreHybrid(VectorStore):
             id=payload["chunk_id"],
             source_type=payload["source_type"],
             source_path=payload["source_path"],
+            text=payload["text"] if "text" in payload else "",
             document_part_id=payload["document_part_id"],
             device_id=payload["device_id"],
             index=payload["index"],

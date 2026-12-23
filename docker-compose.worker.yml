@@ -1,0 +1,38 @@
+# Embedding worker for the GPU machine (NO-TICKET.gpu-embedding-worker).
+# Usage: cp .env.worker.example .env.worker, edit it, then
+#   docker compose -f docker-compose.worker.yml up -d --build
+# Its own Compose project, so it never touches the server's containers even
+# when both run from the same checkout.
+name: loseme-worker
+
+services:
+  worker:
+    runtime: nvidia
+    build:
+      context: .
+      dockerfile: server/Dockerfile.worker
+      args:
+        LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}  # VER-001: LOSEME_COMMIT=$(git rev-parse --short HEAD)
+    # DEPLOY-001: tagged by scripts/release, never pushed (runs only where built).
+    image: loseme-worker:${LOSEME_TAG:-latest}
+    env_file:
+      - .env.worker
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    # Lets LOSEME_API_URL=http://host.docker.internal:8000 reach a server on
+    # the same machine; a server elsewhere is addressed by its LAN address.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - hf_cache:/root/.cache/huggingface   # the only state: downloaded model files
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+
+volumes:
+  hf_cache:

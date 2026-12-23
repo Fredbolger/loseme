@@ -35,7 +35,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("repair")
 
-COLLECTION = "chunks"
 SCROLL_BATCH = 100
 
 
@@ -55,13 +54,14 @@ def _load_chunk_ids(raw: str | None) -> list[str]:
 def _fetch_chunk_ids_from_qdrant(qdrant_client, document_part_id: str) -> list[str]:
     """Return all chunk_id payload values for a given document_part_id."""
     from qdrant_client.models import Filter, FieldCondition, MatchValue
+    from wiring import vector_collection_name
 
     chunk_ids = []
     offset = None
 
     while True:
         results, next_offset = qdrant_client.scroll(
-            collection_name=COLLECTION,
+            collection_name=vector_collection_name(),
             scroll_filter=Filter(
                 must=[FieldCondition(
                     key="document_part_id",

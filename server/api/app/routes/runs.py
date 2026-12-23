@@ -1,18 +1,28 @@
-from fastapi import APIRouter, BackgroundTasks
+"""Indexing runs. The server does not embed documents (RUNS-003): starting
+or resuming a run only marks it running, and its queued parts wait for an
+embedding worker (routes/embedding.py)."""
+from fastapi import APIRouter
 from storage.metadata_db.indexing_runs import (create_run, load_latest_run_by_type, request_stop,
 show_runs, increment_discovered_count, load_latest_interrupted, load_run_by_id, stop_indexing,
-update_status, stop_discovery, set_run_resume, StoredScope)
-from storage.metadata_db.document_parts_queue import get_next_document_part_from_queue, remove_document_part_from_queue
-from storage.metadata_db.document_parts import get_stale_parts, remove_document_parts_by_id
-from api.app.routes.ingest import ingest_document_part, IngestDocumentPartRequest
+update_status, stop_discovery, set_run_resume, set_force_reprocess, StoredScope)
+from api.app.run_completion import complete_run_if_done
+from storage.metadata_db.document_parts_queue import count_parts_by_run
 import json
 import logging
-import time
-import torch
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+
+
+def stop_run(run_id: str) -> None:
+    """Ask a run to stop: claims skip its parts, and a running run is
+    interrupted at once; there is no loop left to notice the request
+    (RUNS-003). A finished run keeps its status."""
+    request_stop(run_id)
+    run = load_run_by_id(run_id)
+    if run is not None and run.status == "running":
+        update_status(run_id, "interrupted")
 
 @router.post("/create")
 def create_indexing_run(req: dict):
@@ -42,7 +52,7 @@ def stop_latest_indexing_run(source_type: str):
             "run_id": None,
         }
 
-    request_stop(run.id)
+    stop_run(run.id)
     logger.info(f"Stop requested for indexing run {run.id} of type {source_type}")
 
     return {
@@ -71,8 +81,7 @@ def delete_indexing_run(run_id: str):
 
 @router.post("/request_stop/{run_id}")
 def request_stop_endpoint(run_id: str):
-    request_stop(run_id)
-    update_status(run_id, "interrupted")
+    stop_run(run_id)
     logger.info(f"Stop requested for indexing run {run_id}")
     return {
         "run_id": run_id,
@@ -116,6 +125,7 @@ def load_latest_indexing_run(source_type: str):
 @router.get("/list")
 def list_indexing_runs():
     runs = show_runs()
+    part_counts = count_parts_by_run()  # RUNS-004
     return {
         "runs": [
             {
@@ -126,6 +136,8 @@ def list_indexing_runs():
                 "updated_at": r.updated_at.isoformat(),
                 "discovered_document_count": r.discovered_document_count,
                 "indexed_document_count": r.indexed_document_count,
+                "waiting_part_count": part_counts.get(r.id, (0, 0))[0],
+                "failed_part_count": part_counts.get(r.id, (0, 0))[1],
             }
             for r in runs
         ]
@@ -173,28 +185,22 @@ def mark_run_interrupted(run_id: str):
     return {"run_id": run_id, "status": "interrupted"}
 
 @router.post("/start_indexing/{run_id}")
-def start_indexing_run(run_id: str, background_tasks: BackgroundTasks, force_reprocess: bool = False):
-    logger.info(f"Starting indexing process for run {run_id}")
+def start_indexing_run(run_id: str, force_reprocess: bool = False):
+    # Parts are embedded by workers; the run only waits for them (RUNS-003).
+    logger.info(f"Starting indexing run {run_id}")
     set_run_resume(run_id)
+    set_force_reprocess(run_id, force_reprocess)  # for the skip check (QUEUE-004)
     update_status(run_id, "running")
-    # Create a background task to run the indexing process
-    background_tasks.add_task(run_indexing_process, run_id, force_reprocess)
-    
-    # Immediately return a response to the client
     return {
         "run_id": run_id,
         "status": "starting",
     }
 
 @router.post("/resume/{run_id}")
-def resume_indexing_run(run_id: str, background_tasks: BackgroundTasks):
-    logger.info(f"Resuming indexing process for run {run_id}")
+def resume_indexing_run(run_id: str):
+    logger.info(f"Resuming indexing run {run_id}")
     set_run_resume(run_id)
     update_status(run_id, "running")
-    # Create a background task to run the indexing process
-    background_tasks.add_task(run_indexing_process, run_id)
-    
-    # Immediately return a response to the client
     return {
         "run_id": run_id,
         "status": "resuming",
@@ -203,6 +209,8 @@ def resume_indexing_run(run_id: str, background_tasks: BackgroundTasks):
 @router.post("/discovering_stopped/{run_id}")
 def mark_discovering_stopped(run_id: str):
     stop_discovery(run_id)
+    # A run whose parts are all done completes now (RUNS-002).
+    complete_run_if_done(run_id)
 
 @router.get("/is_discovering/{run_id}")
 def is_discovering(run_id: str):
@@ -212,80 +220,3 @@ def is_discovering(run_id: str):
         "run_id": run_id,
         "is_discovering": discovering,
     }
-
-def run_indexing_process(run_id: str, force_reprocess: bool = False):
-    logger.info(f"Background indexing process started for run {run_id}")
-    processed_count = 0
-    while True:
-        run = load_run_by_id(run_id)
-        if run.stop_requested:
-            update_status(run_id, "interrupted")
-            logger.info(f"Indexing run {run_id} interrupted by user request.")
-            torch.cuda.empty_cache()
-            break
-       
-        logger.debug(f"Checking for next document part in queue for run {run_id}")
-        document_part = get_next_document_part_from_queue(run_id)
-        if document_part is None:
-            logger.debug(f"No document parts in queue for run {run_id}. Checking if run is still discovering.")
-            # Check if the run is still discovering documents or if it has completed
-            if run.is_discovering == False:
-                # If the run is not discovering anymore and there are no document parts in the queue, we can assume the run is completed
-                logger.info(f"No more document parts to process and run {run_id} is not discovering anymore. Marking run as completed.")
-                cleanup_run(run_id)
-                break
-            else:
-                # If the run is still discovering, wait and check again later
-                logger.debug(f"Run {run_id} is still discovering. Waiting for new document parts.")
-                time.sleep(0.01)
-                continue
-
-        r = ingest_document_part(IngestDocumentPartRequest(
-            run_id=run_id,
-            document_part_id=document_part["document_part_id"],
-            checksum=document_part["checksum"],
-            source_type=document_part["source_type"],
-            device_id=document_part["device_id"],
-            source_path=document_part["source_path"],
-            source_instance_id=document_part["source_instance_id"],
-            unit_locator=document_part["unit_locator"],
-            content_type=document_part["content_type"],
-            extractor_name=document_part["extractor_name"],
-            extractor_version=document_part["extractor_version"],
-            metadata_json=document_part.get("metadata_json", {}),
-            created_at=document_part["created_at"],
-            updated_at=document_part["updated_at"],
-            text=document_part.get("text", ""),
-            scope_json=json.loads(document_part.get("scope_json", "{}")),
-        ),
-        force_reprocess=force_reprocess)
-        processed_count += 1
-        
-        if processed_count % 50 == 0:
-            torch.cuda.empty_cache()
-
-        if r.get("accepted") == False:
-            logger.error(f"Failed to ingest document part {document_part['document_part_id']} in run {run_id}: {r.get('reason', 'Unknown error')}")
-
-        else:
-            logger.debug(f"Successfully ingested document part {document_part['document_part_id']} in run {run_id}")
-        
-        # Remove the part from the queue after processing
-        remove_document_part_from_queue(run_id, document_part["document_part_id"])
-        
-        del document_part
-
-def cleanup_run(run_id: str):
-    stop_indexing(run_id)
-    run = load_run_by_id(run_id)
-    stale_document_ids, stale_chunk_ids = get_stale_parts(run_id = run_id)
-    from storage.vector_db.runtime import get_vector_store
-    store = get_vector_store()
-    chunk_ids_flattened = [chunk_id for sublist in stale_chunk_ids for chunk_id in sublist]
-    if len(chunk_ids_flattened) > 0:
-        store.remove_chunks(chunk_ids_flattened)
-        remove_document_parts_by_id(stale_document_ids)
-    update_status(run_id, "completed")
-    torch.cuda.empty_cache()
-    logger.info(f"Indexing run {run_id} completed.")
-

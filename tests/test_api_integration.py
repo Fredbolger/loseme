@@ -6,6 +6,10 @@ Uses FastAPI TestClient with:
   - DummyEmbeddingProvider (no GPU / ML)
   - Temporary SQLite database (no disk persistence)
 
+Documents are indexed as in production since NO-TICKET.cpu-query-server:
+queued through POST /queue/add and embedded by the worker from
+server/worker, which talks to the app through the test client.
+
 All external dependencies are monkeypatched before importing the app.
 """
 import hashlib
@@ -47,6 +51,8 @@ def app_client(tmp_db_path):
     with patch("storage.vector_db.runtime.get_vector_store", return_value=store), \
          patch("storage.vector_db.runtime.get_embedding_provider", return_value=embedder), \
          patch("wiring.build_embedding_provider", return_value=embedder), \
+         patch("loseme_core.config.VECTOR_STORAGE", "qdrant"), \
+         patch("api.app.routes.embedding.server_identity", return_value=SERVER), \
          patch("storage.metadata_db.db.DB_PATH", tmp_db_path):
 
         from storage.metadata_db.db import init_db
@@ -72,6 +78,40 @@ def _create_run(client) -> str:
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["run_id"]
+
+
+SERVER = {"model": "bge-m3", "chunker": {"name": "simple", "version": "1.0"}}
+
+
+def _run_worker(client):
+    """One batch of the embedding worker against the app (WORKER-001)."""
+    from pipeline.chunking.simple_chunker import SimpleTextChunker
+    from pipeline.embeddings.dummy import DummyEmbeddingProvider
+    from worker.client import EmbeddingClient
+    from worker.config import WorkerConfig
+    from worker.loop import Worker
+    config = WorkerConfig(api_url="http://testserver", batch_size=64, poll_seconds=30)
+    worker = Worker(EmbeddingClient(client, "", SERVER), SimpleTextChunker(),
+                    DummyEmbeddingProvider(dimension=384), config, sleep=lambda s: None)
+    return worker.run_once()
+
+
+def _queue(client, payload) -> str:
+    """Queue a part the way the CLI does; returns the status of /queue/add."""
+    run_id = payload["run_id"]
+    part = {k: v for k, v in payload.items() if k != "run_id"}
+    resp = client.post("/queue/add", json={"run_id": run_id, "part": part})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["status"]
+
+
+def _index(client, *payloads) -> None:
+    """Index parts as in production: start their run, queue them, and let a
+    worker embed them (RUNS-003)."""
+    for payload in payloads:
+        client.post(f"/runs/start_indexing/{payload['run_id']}")
+        assert _queue(client, payload) == "success"
+    assert _run_worker(client) == len(payloads)
 
 
 def _make_ingest_payload(run_id: str, text: str = "integration test content",
@@ -211,41 +251,45 @@ class TestRunEndpoints:
 # ===========================================================================
 
 class TestIngestEndpoints:
+    """Indexing through the queue and a worker; the server's own ingest
+    route is gone (RUNS-003)."""
 
-    def test_ingest_document_part_returns_accepted(self, app_client):
+    def test_queued_part_is_indexed_by_the_worker(self, app_client):
         run_id = _create_run(app_client)
-        payload = _make_ingest_payload(run_id)
-        resp = app_client.post("/ingest/document_part", json=payload)
+        payload = _make_ingest_payload(run_id, unit_locator="filesystem:/tmp/integration/accepted.txt")
+        _index(app_client, payload)
+        resp = app_client.get(f"/documents/by_id/{payload['document_part_id']}")
         assert resp.status_code == 200
-        assert resp.json().get("accepted") is True
 
-    def test_second_ingest_same_part_is_skipped(self, app_client):
+    def test_second_scan_of_same_part_is_skipped(self, app_client):
         run_id = _create_run(app_client)
         payload = _make_ingest_payload(run_id, unit_locator="filesystem:/tmp/integration/skip.txt")
-        app_client.post("/ingest/document_part", json=payload)
+        _index(app_client, payload)
         run_id2 = _create_run(app_client)
+        app_client.post(f"/runs/start_indexing/{run_id2}")
         payload["run_id"] = run_id2
-        resp = app_client.post("/ingest/document_part", json=payload)
-        assert resp.json().get("skipped") is True
+        assert _queue(app_client, payload) == "skipped"
 
     def test_changed_checksum_not_skipped(self, app_client):
         run_id = _create_run(app_client)
         payload = _make_ingest_payload(
             run_id, text="original", unit_locator="filesystem:/tmp/integration/changed.txt"
         )
-        app_client.post("/ingest/document_part", json=payload)
+        _index(app_client, payload)
 
         run_id2 = _create_run(app_client)
+        app_client.post(f"/runs/start_indexing/{run_id2}")
         payload2 = _make_ingest_payload(
             run_id2, text="modified", unit_locator="filesystem:/tmp/integration/changed.txt"
         )
-        resp = app_client.post("/ingest/document_part", json=payload2)
-        assert resp.json().get("skipped") is not True
+        assert _queue(app_client, payload2) == "success"
+        assert _run_worker(app_client) == 1
 
-    def test_invalid_run_id_returns_404(self, app_client):
+    def test_removed_embedding_routes_return_404(self, app_client):
+        # Replaces "unknown run id returns 404" of the removed ingest route.
         payload = _make_ingest_payload("nonexistent-run-id")
-        resp = app_client.post("/ingest/document_part", json=payload)
-        assert resp.status_code == 404
+        assert app_client.post("/ingest/document_part", json=payload).status_code == 404
+        assert app_client.get("/queue/next/nonexistent-run-id").status_code == 404
 
 
 # ===========================================================================
@@ -278,7 +322,7 @@ class TestSearchEndpoints:
             run_id, text=unique_text,
             unit_locator="filesystem:/tmp/integration/physics.txt"
         )
-        app_client.post("/ingest/document_part", json=payload)
+        _index(app_client, payload)
 
         resp = app_client.post("/search", json={"query": unique_text, "top_k": 10})
         assert resp.status_code == 200
@@ -290,7 +334,7 @@ class TestSearchEndpoints:
         payload = _make_ingest_payload(
             run_id, unit_locator="filesystem:/tmp/integration/fields_check.txt"
         )
-        app_client.post("/ingest/document_part", json=payload)
+        _index(app_client, payload)
         resp = app_client.post("/search", json={"query": "integration test content", "top_k": 5})
         for r in resp.json()["results"]:
             for field in ("chunk_id", "document_part_id", "device_id", "score", "metadata"):
@@ -298,18 +342,17 @@ class TestSearchEndpoints:
 
     def test_search_top_k_limits_count(self, app_client):
         run_id = _create_run(app_client)
-        for i in range(6):
-            app_client.post("/ingest/document_part", json=_make_ingest_payload(
-                run_id,
-                text=f"unique content item number {i} for topk test",
-                unit_locator=f"filesystem:/tmp/integration/topk{i}.txt",
-            ))
+        _index(app_client, *[_make_ingest_payload(
+            run_id,
+            text=f"unique content item number {i} for topk test",
+            unit_locator=f"filesystem:/tmp/integration/topk{i}.txt",
+        ) for i in range(6)])
         resp = app_client.post("/search", json={"query": "unique content item", "top_k": 3})
         assert len(resp.json()["results"]) <= 3
 
     def test_search_scores_in_valid_range(self, app_client):
         run_id = _create_run(app_client)
-        app_client.post("/ingest/document_part", json=_make_ingest_payload(
+        _index(app_client, _make_ingest_payload(
             run_id, unit_locator="filesystem:/tmp/integration/score_range.txt"
         ))
         resp = app_client.post("/search", json={"query": "integration test", "top_k": 5})
@@ -348,7 +391,7 @@ class TestDocumentEndpoints:
         payload = _make_ingest_payload(
             run_id, unit_locator="filesystem:/tmp/integration/get_doc.txt"
         )
-        app_client.post("/ingest/document_part", json=payload)
+        _index(app_client, payload)
         resp = app_client.get(f"/documents/by_id/{payload['document_part_id']}")
         assert resp.status_code == 200
 
