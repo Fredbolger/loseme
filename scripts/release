@@ -12,6 +12,9 @@ if [ -f .env.deploy ]; then
   set -a; . ./.env.deploy; set +a
 fi
 : "${LOSEME_REGISTRY:?release: set LOSEME_REGISTRY in .env.deploy}"
+# Image names carry no scheme (Docker chooses HTTPS itself), and end in a slash.
+LOSEME_REGISTRY=${LOSEME_REGISTRY#http://}
+LOSEME_REGISTRY=${LOSEME_REGISTRY#https://}
 case "$LOSEME_REGISTRY" in */) ;; *) LOSEME_REGISTRY="$LOSEME_REGISTRY/" ;; esac
 
 dirty=$(git status --porcelain)

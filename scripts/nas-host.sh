@@ -32,6 +32,9 @@ env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 running=$(env_value LOSEME_TAG)
 project=$(env_value COMPOSE_PROJECT_NAME)
 project=${project:-loseme}
+case "$(env_value LOSEME_REGISTRY)" in
+  *://*) die "LOSEME_REGISTRY in $PWD/.env must not start with http:// or https:// (e.g. gitea.example.lan/owner/); nothing changed" ;;
+esac
 # Backups go to LOSEME_BACKUP_DIR from .env (e.g. a backup disk), else ./backups.
 BACKUP_DIR=$(env_value LOSEME_BACKUP_DIR)
 BACKUP_DIR=${BACKUP_DIR:-$PWD/backups}

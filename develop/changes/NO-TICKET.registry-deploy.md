@@ -257,6 +257,12 @@ Alternatives considered:
   directory, copying MasterMind's `.env.server`. `.env.server.example`
   now lists `qdrant-dense-sparse` (it still called `qdrant-hybrid`
   required for bge-m3).
+- First release on MasterMind failed with `invalid reference format`:
+  `LOSEME_REGISTRY` held `https://…`. `scripts/release` and
+  `scripts/deploy` now drop a leading `http://` or `https://`;
+  `nas-host.sh` stops before changing anything when the NAS's `.env` has
+  one (Compose reads that file directly). 3 tests, failing without the
+  change.
 
 ### M3: First deploy to the NAS (Status: PENDING)
 

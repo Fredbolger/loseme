@@ -110,6 +110,12 @@ class TestRelease:
         assert result.returncode == 0, result.stderr
         assert all("registry=registry.lan/owner/ " in call for call in calls)
 
+    def test_drops_a_scheme_from_the_registry(self, checkout, fake_bin, tmp_path):
+        result, calls = _release(checkout, fake_bin, tmp_path, LOSEME_REGISTRY="https://registry.lan/owner")
+
+        assert result.returncode == 0, result.stderr
+        assert calls and all("registry=registry.lan/owner/ " in call for call in calls)
+
     def test_needs_a_registry(self, checkout, fake_bin, tmp_path):
         result, calls = _release(checkout, fake_bin, tmp_path, LOSEME_REGISTRY="")
 
@@ -356,6 +362,26 @@ class TestDeploy:
         assert [p.name.endswith(f"-{OLD_TAG}.tar.gz") for p in backup_dir.iterdir()] == [True]
         assert deploy_env.backups() == []
         assert f"{backup_dir}:/out" in calls[_index(calls, "tar czf")]
+
+    def test_deploy_drops_a_scheme_from_the_registry(self, deploy_env):
+        deploy_env.serve(NEW_TAG)
+
+        result, calls = deploy_env.run("nas", NEW_TAG, LOSEME_REGISTRY="https://registry.lan/owner")
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert f"docker manifest inspect --insecure registry.lan/owner/loseme-server:{NEW_TAG}" in calls
+
+    def test_scheme_in_the_nas_env_changes_nothing(self, deploy_env):
+        with open(deploy_env.nas / ".env", "a") as env_file:
+            env_file.write("LOSEME_REGISTRY=https://registry.lan/owner/\n")
+        env_before = (deploy_env.nas / ".env").read_text()
+
+        result, calls = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode != 0
+        assert "must not start with http" in result.stderr
+        assert not any(c.startswith(("docker compose", "docker run")) for c in calls)
+        assert (deploy_env.nas / ".env").read_text() == env_before
 
     def test_first_deploy_makes_no_backup(self, deploy_env):
         (deploy_env.nas / ".env").write_text("COMPOSE_PROJECT_NAME=loseme\n")
