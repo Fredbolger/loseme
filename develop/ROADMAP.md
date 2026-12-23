@@ -57,7 +57,7 @@ Source: workflow setup, 2026-12-06
 
 ### Deployment and versioning: server on the NAS, development and GPU on MasterMind
 Server and Qdrant should run on the always-on NAS (the "Ryzen" of the
-vision: AOOSTAR WTR Pro, Ryzen, Proxmox with OpenMediaVault, 8 GB RAM);
+vision: AOOSTAR WTR Pro, Ryzen, Proxmox with OpenMediaVault, 16 GB RAM);
 development and the GPU worker stay on MasterMind. A version developed on
 MasterMind must be easy to deploy to the NAS, and server, worker and
 clients must stay compatible. Today only the root `VERSION` is maintained;
@@ -70,6 +70,10 @@ registry, or export), moving the existing data. Versioning options raised:
 one version from `VERSION` for all parts, a `/version` endpoint with a
 protocol version that worker and clients check, the build (version, commit)
 stamped into every image, per-part versions with a compatibility table.
+For move-to-nas (user, 2026-12-23): copy only the `chunks_dense_sparse`
+collection (705 MB on MasterMind); as its last step, delete the old ColBERT
+collection `chunks` (111 GB) on MasterMind once search latency on the Ryzen
+has passed (NO-TICKET.vector-storage-size keeps it until then).
 Source: Ben, 2026-12-20 and 2026-12-23
 
 ### Correctness bugs in queue, runs and rescan

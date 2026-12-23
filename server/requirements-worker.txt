@@ -1,7 +1,8 @@
 # Dependencies of the embedding worker (server/worker/, NO-TICKET.gpu-embedding-worker):
 # only what the chunkers and embedding providers in server/pipeline/ import,
-# with the same versions as server/requirements.txt. torch is installed
-# separately in server/Dockerfile.worker (CUDA build).
+# with the same versions as server/requirements.txt. torch from PyPI is the
+# CUDA build; it must be installed in this one pip step (server/Dockerfile.worker).
+torch
 pydantic>=2.0
 httpx
 sentence-transformers>=2.6

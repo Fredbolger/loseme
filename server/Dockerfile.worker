@@ -1,6 +1,6 @@
 # Embedding worker for the GPU machine (NO-TICKET.gpu-embedding-worker).
-# Same base and CUDA build of torch as server/Dockerfile, but only the code
-# the worker runs: core, the chunkers and providers, wiring and the worker.
+# Same base as server/Dockerfile, but the CUDA build of torch and only the
+# code the worker runs: core, the chunkers and providers, wiring and the worker.
 # No API, storage or preview code; the worker never touches the databases.
 FROM python:3.11-slim AS loseme-worker
 
@@ -13,8 +13,10 @@ RUN apt-get update && \
 COPY core/ /core/
 RUN pip install --no-cache-dir /core
 
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cu121
-
+# torch comes from requirements-worker.txt, in the same pip step as
+# sentence-transformers and FlagEmbedding, so pip installs one torch with one
+# set of NVIDIA libraries. A separate CUDA 12.1 torch step before it was
+# replaced by a newer torch and left both stacks in the image (19 GB).
 COPY server/requirements-worker.txt .
 RUN pip install --no-cache-dir -r requirements-worker.txt
 

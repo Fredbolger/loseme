@@ -31,6 +31,9 @@ In scope:
   web client shows its own and the server's version.
 - The server refuses embedding requests of a worker with another protocol;
   the web client warns when its protocol differs from the server's.
+- The worker image installs PyTorch once: it was 19 GB because a CUDA 12.1
+  torch was installed first and then replaced by a newer torch with a
+  second set of NVIDIA libraries (added 2026-12-23 at the user's request).
 
 Out of scope:
 - Release and deploy scripts, registry, image tags (change
@@ -133,6 +136,12 @@ plus a protocol number; *Resulting changes*: version-stamp).
   `protocolWarning(...)` tested in `lib/version.test.ts`; a hook
   `useServerVersion` (`/version`, refetch 5 min); the header shows the
   versions and the warning.
+- **Worker image size**: `server/Dockerfile.worker` no longer installs
+  torch from the CUDA 12.1 index in its own step; `torch` is listed in
+  `server/requirements-worker.txt` and installed in the same pip step as
+  sentence-transformers and FlagEmbedding, so pip resolves one torch (the
+  CUDA build from PyPI, the one the worker already ran) and one set of
+  NVIDIA libraries.
 - **Protocol constant in two languages**: a Python test reads
   `client/npm/web-next/lib/version.ts` and checks `WEB_PROTOCOL` equals
   `loseme_core.version.PROTOCOL`, so a bump in one is not forgotten in the
@@ -159,6 +168,7 @@ Alternatives considered:
 - [x] Claims and result submissions with another or no protocol number get 409 naming the server's version, commit and protocol, and lease or store nothing (VER-002); covered by tests
 - [x] The worker sends its protocol, logs its version, commit and protocol at start, and on a protocol refusal logs both versions and protocols and waits 5 minutes (VER-001, VER-002); covered by tests in `tests/test_embedding_worker.py`
 - [x] The server and worker images built with `LOSEME_COMMIT=<commit>` report it: `docker run --rm loseme-server:… python -c "from loseme_core.version import build_info; print(build_info())"` prints the version and commit (VER-001)
+- [x] The worker image contains one torch and one set of NVIDIA libraries (`pip list` in the image) and its layers add up to at most 8 GB (`docker history`)
 
 **Implementation Details:**
 - `core/loseme_core/version.py`: `PROTOCOL = 1`, `build_info()`. The
@@ -189,6 +199,16 @@ Alternatives considered:
   'protocol': 1}`. The images were removed afterwards.
 - README: a "Versions" note under Server Setup; `/version` in the exempt
   paths.
+- Worker image, one torch (built on the dev machine from 90f5565 plus this
+  build change): `pip list` shows torch 2.16.0+cu132 and only CUDA 13
+  NVIDIA packages; site-packages 6.3 GB (before 7.8 GB); the layers add up
+  to about 7.2 GB (before about 12.4 GB). `docker image ls` shows a disk
+  usage of 10.9 GB (before 19 GB) and a content size of 3.65 GB; the disk
+  usage counts the unpacked layers plus the compressed copy. The image
+  still imports sentence_transformers and FlagEmbedding and prints the
+  build info. Removed afterwards. The criterion first said "at most 8 GB
+  in `docker image ls`"; that figure counts the compressed copy as well,
+  so the user agreed to measure the layers (2026-12-23).
 
 ### M2: Versions in the web client (Status: PENDING)
 
