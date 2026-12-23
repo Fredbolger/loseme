@@ -312,6 +312,7 @@ ssh nas      # then create /srv/loseme/.env and edit the two env files there
 | `LOSEME_TAG` | written by every deploy; leave it out at first |
 | `LOSEME_HOST_ROOT` | the NAS folder with the files to index (mounted at `/mnt/userdata`) |
 | `LOSEME_BACKUP_DIR` | where backups go, e.g. a folder on a backup disk; default `backups/` in this directory |
+| `LOSEME_CLIENT_PORT`, `LOSEME_SIDECAR_PORT` | host ports of the web client and the ingest sidecar if 3000 or 3001 are taken; default 3000 and 3001 |
 
 In `.env.server` set at least `LOSEME_API_KEY`, `LOSEME_DEVICE_ID`, and
 `LOSEME_EMBEDDING_MODEL` and `LOSEME_CHUNKER` equal to the worker's;

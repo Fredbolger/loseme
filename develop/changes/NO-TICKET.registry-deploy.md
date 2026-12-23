@@ -263,6 +263,14 @@ Alternatives considered:
   `nas-host.sh` stops before changing anything when the NAS's `.env` has
   one (Compose reads that file directly). 3 tests, failing without the
   change.
+- Ports 3000 and 3001 are taken on the NAS by other services: the client
+  Compose file publishes `${LOSEME_CLIENT_PORT:-3000}` and
+  `${LOSEME_SIDECAR_PORT:-3001}`, set in the NAS's `.env`; a test checks
+  both defaults and overrides (fails without the change).
+- Gitea is behind Cloudflare, which rejected layer uploads with 413 (body
+  limit). The registry is used over the LAN instead: MasterMind pushes to
+  the NAS's address with an `insecure-registries` entry, the NAS pulls from
+  `localhost`; `--insecure` in the deploy's manifest check covers it.
 
 ### M3: First deploy to the NAS (Status: PENDING)
 

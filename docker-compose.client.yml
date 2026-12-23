@@ -8,7 +8,7 @@ services:
     # DEPLOY-001: registry and tag from the environment, see docker-compose.server.yml.
     image: ${LOSEME_REGISTRY:-}loseme-client-npm:${LOSEME_TAG:-latest}
     ports:
-      - "3000:3000"
+      - "${LOSEME_CLIENT_PORT:-3000}:3000"   # host port configurable, e.g. on the NAS
     env_file:
       - .env.client
     environment:
@@ -27,7 +27,7 @@ services:
       dockerfile: client/Dockerfile
     image: ${LOSEME_REGISTRY:-}loseme-ingest-sidecar:${LOSEME_TAG:-latest}
     ports:
-      - "3001:3000"
+      - "${LOSEME_SIDECAR_PORT:-3001}:3000"  # the web client reaches it inside the Compose network
     env_file:
       - .env.client
     environment:

@@ -11,6 +11,7 @@ there. Fake `scp` copies into a local "NAS" directory, fake `ssh` runs the
 command locally, fake `docker` logs its calls (and writes the backup file a
 `tar czf` would), fake `curl` answers `/version` from a file.
 """
+import json
 import os
 import shutil
 import stat
@@ -168,6 +169,24 @@ class TestComposeImages:
             "registry.lan/owner/loseme-ingest-sidecar:0.12-4d56f41"]
         # The worker is never pushed: tagged, but without the registry.
         assert _compose_images(compose_dir / "docker-compose.worker.yml", env) == ["loseme-worker:0.12-4d56f41"]
+
+    def test_client_ports_from_the_environment(self, compose_dir):
+        def published(env):
+            if shutil.which("docker") is None:
+                pytest.skip("docker not installed")
+            result = subprocess.run(
+                ["docker", "compose", "-f", "docker-compose.client.yml", "config", "--format", "json"],
+                cwd=compose_dir, capture_output=True, text=True,
+                env={**{k: v for k, v in os.environ.items() if not k.startswith("LOSEME_")},
+                     "LOSEME_HOST_ROOT": "/tmp", **env},
+            )
+            assert result.returncode == 0, result.stderr
+            services = json.loads(result.stdout)["services"]
+            return {name: [p["published"] for p in services[name]["ports"]] for name in ("client", "ingest-sidecar")}
+
+        assert published({}) == {"client": ["3000"], "ingest-sidecar": ["3001"]}
+        assert published({"LOSEME_CLIENT_PORT": "3100", "LOSEME_SIDECAR_PORT": "3101"}) == {
+            "client": ["3100"], "ingest-sidecar": ["3101"]}
 
     def test_no_core_service(self, compose_dir):
         for name in COMPOSE_FILES:
