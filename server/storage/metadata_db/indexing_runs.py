@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from storage.metadata_db.db import execute, fetch_one, fetch_all
+from storage.metadata_db.db import execute, fetch_one, fetch_all, get_connection
 from loseme_core.models import IndexingRun, IndexingScope
 from .models import StoredScope
 import logging
@@ -73,13 +73,11 @@ def create_run(
     )
 
 def delete_run(run_id: str) -> None:
-    execute(
-        """
-        DELETE FROM indexing_runs
-        WHERE id = ?
-        """,
-        (run_id,),
-    )
+    """Delete a run and its queued parts (RUNS-005)."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM document_parts_queue WHERE run_id = ?", (run_id,))
+        conn.execute("DELETE FROM indexing_runs WHERE id = ?", (run_id,))
+        conn.commit()
 
 def is_discovering(run_id: str) -> bool:
     row = fetch_one(
@@ -192,9 +190,12 @@ def load_latest_run_by_type(
 
 def clear_all_runs() -> None:
     """
-    Clear all indexing runs from the database. Use with caution.
+    Clear all indexing runs and their queued parts (RUNS-005). Use with caution.
     """
-    execute("DELETE FROM indexing_runs")
+    with get_connection() as conn:
+        conn.execute("DELETE FROM document_parts_queue")
+        conn.execute("DELETE FROM indexing_runs")
+        conn.commit()
 
 # ----------------------------
 # Updates

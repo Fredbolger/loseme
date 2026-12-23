@@ -179,7 +179,8 @@ def count_backlog(now: Optional[datetime] = None) -> dict:
     """Queued parts of all runs by state (QUEUE-008): 'waiting' (claimable
     by a worker: pending in a running run not asked to stop), 'embedding'
     (leased and the lease not expired), 'paused' (pending in other runs)
-    and 'failed'. An expired lease counts as pending, as for claims."""
+    and 'failed'. An expired lease counts as pending, as for claims. Parts
+    whose run no longer exists are not counted."""
     row = fetch_one(
         """
         SELECT
@@ -192,7 +193,7 @@ def count_backlog(now: Optional[datetime] = None) -> dict:
                  COALESCE(q.state = 'leased' AND q.lease_expires_at > :now, 0) AS live,
                  COALESCE(r.status = 'running' AND r.stop_requested = 0, 0) AS claimable
           FROM document_parts_queue q
-          LEFT JOIN indexing_runs r ON r.id = q.run_id
+          JOIN indexing_runs r ON r.id = q.run_id
         ) AS q
         """,
         {"now": _ts(now or _utcnow())},

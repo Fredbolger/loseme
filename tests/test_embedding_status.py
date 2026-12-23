@@ -122,3 +122,57 @@ class TestRunList:
         _add_run("done", status="completed", is_discovering=0)
         run = self._run(api, "done")
         assert (run["waiting_part_count"], run["failed_part_count"]) == (0, 0)
+
+
+# --- RUNS-005 ----------------------------------------------------------------
+
+def _queued_runs():
+    from storage.metadata_db.db import fetch_all
+    return sorted(r[0] for r in fetch_all("SELECT run_id FROM document_parts_queue"))
+
+
+class TestDeletingRuns:
+
+    def test_deleting_a_run_removes_its_queued_parts(self, api):
+        _add_run("r1")
+        _add_run("r2")
+        _queue("r1", "a")
+        _queue("r1", "b", minute=1)
+        _queue("r2", "c", minute=2)
+        assert api.post("/runs/delete/r1").status_code == 200
+        assert _queued_runs() == ["r2"]
+
+    def test_clearing_all_runs_empties_the_queue(self, api):
+        _add_run("r1")
+        _add_run("r2", status="interrupted")
+        _queue("r1", "a")
+        _queue("r2", "b", minute=1)
+        assert api.get("/runs/clear_all_runs", params={"confirm": "true"}).status_code == 200
+        assert _queued_runs() == []
+
+    def test_status_does_not_count_parts_without_a_run(self, api):
+        from storage.metadata_db.db import execute
+        _add_run("gone")
+        _add_run("r1")
+        _queue("gone", "a")
+        _queue("r1", "b", minute=1)
+        execute("DELETE FROM indexing_runs WHERE id = 'gone'")  # as runs were deleted before RUNS-005
+        body = _backlog(api)
+        assert (body["waiting"], body["paused"]) == (1, 0)
+
+
+def test_migration_015_removes_parts_without_a_run(db):
+    import sqlite3
+    from storage.metadata_db.migrations import run_migrations
+    _add_run("r1")
+    _queue("r1", "kept")
+    _queue("r1", "orphan", minute=1)
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE document_parts_queue SET run_id = 'deleted' WHERE document_part_id = 'orphan'")
+    conn.execute("DELETE FROM schema_migrations WHERE version = '015_queue_orphans'")
+    conn.commit()
+    run_migrations(conn)
+    conn.commit()
+    rows = conn.execute("SELECT document_part_id FROM document_parts_queue").fetchall()
+    conn.close()
+    assert rows == [("kept",)]

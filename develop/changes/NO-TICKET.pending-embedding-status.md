@@ -25,6 +25,8 @@ In scope:
 - An API reporting the embedding backlog: parts waiting, being embedded,
   held by stopped runs and failed, plus when a worker last asked for work.
 - Per run: its waiting and failed parts in the run list.
+- Deleting runs removes their queued parts; the parts left behind by
+  runs deleted earlier are removed by a migration.
 - The Next.js client: a backlog tile on the dashboard, and the waiting and
   failed counts on each run card.
 
@@ -45,7 +47,8 @@ Out of scope:
 `waiting` (pending in runs that are running), `embedding` (leased),
 `paused` (pending in runs that are interrupted or asked to stop) and
 `failed`, and `last_claim_at`, the time of the last claim any worker made
-since the server started, or null. It needs the `X-API-Key` header like
+since the server started, or null. Parts whose run no longer exists are
+not counted. It needs the `X-API-Key` header like
 every API route. The web client's dashboard shows the waiting and
 embedding parts and when a worker last asked for work.
 **Rationale:** documents are embedded only while a worker runs; the user
@@ -56,6 +59,9 @@ on (NO-TICKET.three-tier-split).
 - Given a running run with parts P1 and P2 pending, P3 leased and P4 failed, and an interrupted run with part P5 pending
   When the embedding status is requested
   Then it reports waiting 2, embedding 1, paused 1 and failed 1.
+- Given a pending part whose run no longer exists
+  When the embedding status is requested
+  Then the part is not counted.
 - Given no worker has claimed since the server started
   When the embedding status is requested
   Then `last_claim_at` is null
@@ -87,6 +93,27 @@ has embedded its parts (RUNS-002, RUNS-003); its card must say why.
   When its run card is shown
   Then it shows neither a waiting nor a failed count.
 
+##### RUNS-005: Deleting a run removes its queued parts
+Deleting a run, or all runs, also removes their parts from the embedding
+queue. Queued parts whose run no longer exists are removed when the server
+starts.
+**Rationale:** no worker can claim parts of a deleted run (QUEUE-001) and no
+resume reaches them; they would stay in the queue forever and distort the
+backlog (QUEUE-008). On MasterMind 6184 such parts of 8 deleted runs were
+found. Their documents are queued again by the next scan of their source.
+
+**Scenarios:**
+- Given a run with 2 pending parts and another run with 1 pending part
+  When the first run is deleted
+  Then its 2 parts are no longer queued
+  And the other run's part still is.
+- Given queued parts of several runs
+  When all runs are cleared
+  Then the queue is empty.
+- Given a database with queued parts whose run no longer exists
+  When the server starts
+  Then those parts are removed and the parts of existing runs are kept.
+
 ## Design
 Follows NO-TICKET.three-tier-split ("Resulting changes":
 pending-embedding-status; "the pending count is a simple query").
@@ -103,6 +130,12 @@ pending-embedding-status; "the pending count is a simple query").
     interval (30 s by default).
   - `routes/runs.py`: `/runs/list` adds `waiting_part_count` and
     `failed_part_count` to every run.
+- **Deleting runs**: `delete_run` and `clear_all_runs` in
+  `storage/metadata_db/indexing_runs.py` also delete the runs' queue rows,
+  in the same connection. Migration 015 deletes queue rows without a run
+  (runs at server start like the others). A foreign key with `ON DELETE
+  CASCADE` would need a table rebuild in SQLite and `PRAGMA foreign_keys`
+  on every connection; explicit deletes are simpler.
 - **Next.js client** (`client/npm/web-next/`):
   - `lib/types.ts`: the two run fields and an `EmbeddingStatus` type.
   - a hook `useEmbeddingStatus` (refetch every 30 s), a dashboard
@@ -126,12 +159,14 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Backlog in the API (Status: IMPLEMENTED)
+### M1: Backlog in the API (Status: PARTIALLY_DONE)
 
 **Acceptance Criteria:**
 - [x] `GET /embedding/status` reports waiting, embedding, paused and failed parts as in QUEUE-008's first scenario, and requires the API key (QUEUE-008); covered by tests
 - [x] `last_claim_at` is null before the first claim, set by a claim without parts, and not set by a refused claim (QUEUE-008); covered by tests
 - [x] `/runs/list` reports `waiting_part_count` and `failed_part_count` as in RUNS-004's first scenario (RUNS-004); covered by a test
+- [x] Deleting one run or all runs removes their queued parts, migration 015 removes queued parts without a run and keeps the others, and the status does not count parts without a run (RUNS-005, QUEUE-008); covered by tests
+- [ ] On MasterMind, after the server restart the status no longer reports the 6184 parts of deleted runs (RUNS-005) (manual)
 
 **Implementation Details:**
 - `document_parts_queue.count_backlog()`: one query over the queue, joined
@@ -146,8 +181,17 @@ Alternatives considered:
   set after the identity check, so refused claims do not count.
 - Tests: `tests/test_embedding_status.py` (10 tests, added to the unit
   list in `run_tests.sh`). All 10 fail without the server change (checked
-  with the server files stashed). Unit suite 390 passed; full suite 476
-  passed with the 17 known failures and 1 collection error unchanged.
+  with the server files stashed).
+- RUNS-005 (added after 6184 parts of 8 deleted runs showed up as paused on
+  MasterMind; approved by the user 2026-12-23): `delete_run` and
+  `clear_all_runs` delete the queue rows and the run rows in one
+  transaction; migration `015_queue_orphans.py` deletes queue rows without
+  a run once, at the first server start after the update (no new ones can
+  appear afterwards); `count_backlog` joins the runs with an inner join, so
+  parts without a run are not counted. 4 more tests in
+  `tests/test_embedding_status.py`; all 4 fail without the fix.
+- Unit suite 394 passed; full suite 480 passed with the 17 known failures
+  and 1 collection error unchanged.
 - README: the queue paragraph mentions `GET /embedding/status`.
 
 ### M2: Backlog in the web client (Status: PENDING)
