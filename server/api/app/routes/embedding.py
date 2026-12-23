@@ -1,5 +1,6 @@
 """Embedding protocol for workers (NO-TICKET.embedding-leases).
 
+GET /embedding/status reports the backlog and the last claim (QUEUE-008).
 POST /embedding/claim leases a batch of queued document parts to a worker,
 after checking that the worker uses the server's embedding model and chunker
 (QUEUE-003) and skipping parts that are already indexed unchanged
@@ -10,6 +11,7 @@ middleware like every non-exempt route.
 import functools
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter
@@ -23,12 +25,17 @@ from loseme_core.domain import EmbeddingOutput
 from loseme_core.models import Chunk
 from storage.metadata_db.document_parts import get_document_part_by_id, mark_document_part_processed
 from storage.metadata_db.document_parts_queue import (
-    claim_document_parts, get_leased_part, remove_document_part_from_queue)
+    claim_document_parts, count_backlog, get_leased_part, remove_document_part_from_queue)
 from storage.metadata_db.indexing_runs import get_force_reprocess, increment_indexed_count
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/embedding", tags=["embedding"])
+
+# When a worker last claimed, refused claims excluded (QUEUE-008). In memory
+# only: None after a restart until the next claim, which comes within the
+# worker's poll interval.
+_last_claim_at: Optional[datetime] = None
 
 
 class ChunkerIdentity(BaseModel):
@@ -107,6 +114,8 @@ def claim(req: ClaimRequest):
     if refused is not None:
         return refused
 
+    global _last_claim_at
+    _last_claim_at = datetime.now(timezone.utc)
     handed: list = []
     force_by_run: dict = {}
     while len(handed) < req.limit:
@@ -119,6 +128,13 @@ def claim(req: ClaimRequest):
     # no vectors the storage mode discards.
     return {"parts": [_to_response_part(p) for p in handed],
             "vectors": vector_requirements()}
+
+
+@router.get("/status")
+def status():
+    """The embedding backlog over all runs and the last claim (QUEUE-008)."""
+    return {**count_backlog(),
+            "last_claim_at": _last_claim_at.isoformat() if _last_claim_at else None}
 
 
 # --- POST /embedding/results (QUEUE-005) ------------------------------------

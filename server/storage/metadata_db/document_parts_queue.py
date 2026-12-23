@@ -175,6 +175,44 @@ def count_open_parts(run_id: str) -> int:
     return int(row[0]) if row is not None else 0
 
 
+def count_backlog(now: Optional[datetime] = None) -> dict:
+    """Queued parts of all runs by state (QUEUE-008): 'waiting' (claimable
+    by a worker: pending in a running run not asked to stop), 'embedding'
+    (leased and the lease not expired), 'paused' (pending in other runs)
+    and 'failed'. An expired lease counts as pending, as for claims."""
+    row = fetch_one(
+        """
+        SELECT
+          COALESCE(SUM(CASE WHEN q.state != 'failed' AND NOT live AND claimable THEN 1 ELSE 0 END), 0),
+          COALESCE(SUM(CASE WHEN q.state != 'failed' AND live THEN 1 ELSE 0 END), 0),
+          COALESCE(SUM(CASE WHEN q.state != 'failed' AND NOT live AND NOT claimable THEN 1 ELSE 0 END), 0),
+          COALESCE(SUM(CASE WHEN q.state = 'failed' THEN 1 ELSE 0 END), 0)
+        FROM (
+          SELECT q.state,
+                 COALESCE(q.state = 'leased' AND q.lease_expires_at > :now, 0) AS live,
+                 COALESCE(r.status = 'running' AND r.stop_requested = 0, 0) AS claimable
+          FROM document_parts_queue q
+          LEFT JOIN indexing_runs r ON r.id = q.run_id
+        ) AS q
+        """,
+        {"now": _ts(now or _utcnow())},
+    )
+    waiting, embedding, paused, failed = (int(v) for v in row)
+    return {"waiting": waiting, "embedding": embedding, "paused": paused, "failed": failed}
+
+
+def count_parts_by_run() -> dict:
+    """{run_id: (open, failed)} for every run with queued parts: open parts
+    are pending or leased (RUNS-004)."""
+    rows = fetch_all(
+        "SELECT run_id, "
+        "SUM(CASE WHEN state IN ('pending', 'leased') THEN 1 ELSE 0 END), "
+        "SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) "
+        "FROM document_parts_queue GROUP BY run_id"
+    )
+    return {r[0]: (int(r[1]), int(r[2])) for r in rows}
+
+
 def remove_document_part_from_queue(run_id: str, document_part_id: str,
                                     lease_token: Optional[str] = None) -> None:
     """

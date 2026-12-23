@@ -6,6 +6,7 @@ from storage.metadata_db.indexing_runs import (create_run, load_latest_run_by_ty
 show_runs, increment_discovered_count, load_latest_interrupted, load_run_by_id, stop_indexing,
 update_status, stop_discovery, set_run_resume, set_force_reprocess, StoredScope)
 from api.app.run_completion import complete_run_if_done
+from storage.metadata_db.document_parts_queue import count_parts_by_run
 import json
 import logging
 
@@ -124,6 +125,7 @@ def load_latest_indexing_run(source_type: str):
 @router.get("/list")
 def list_indexing_runs():
     runs = show_runs()
+    part_counts = count_parts_by_run()  # RUNS-004
     return {
         "runs": [
             {
@@ -134,6 +136,8 @@ def list_indexing_runs():
                 "updated_at": r.updated_at.isoformat(),
                 "discovered_document_count": r.discovered_document_count,
                 "indexed_document_count": r.indexed_document_count,
+                "waiting_part_count": part_counts.get(r.id, (0, 0))[0],
+                "failed_part_count": part_counts.get(r.id, (0, 0))[1],
             }
             for r in runs
         ]

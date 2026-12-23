@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Show what waits for embedding
-status: approved
+status: in-progress
 scope: all
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md]
@@ -126,12 +126,29 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Backlog in the API (Status: PENDING)
+### M1: Backlog in the API (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `GET /embedding/status` reports waiting, embedding, paused and failed parts as in QUEUE-008's first scenario, and requires the API key (QUEUE-008); covered by tests
-- [ ] `last_claim_at` is null before the first claim, set by a claim without parts, and not set by a refused claim (QUEUE-008); covered by tests
-- [ ] `/runs/list` reports `waiting_part_count` and `failed_part_count` as in RUNS-004's first scenario (RUNS-004); covered by a test
+- [x] `GET /embedding/status` reports waiting, embedding, paused and failed parts as in QUEUE-008's first scenario, and requires the API key (QUEUE-008); covered by tests
+- [x] `last_claim_at` is null before the first claim, set by a claim without parts, and not set by a refused claim (QUEUE-008); covered by tests
+- [x] `/runs/list` reports `waiting_part_count` and `failed_part_count` as in RUNS-004's first scenario (RUNS-004); covered by a test
+
+**Implementation Details:**
+- `document_parts_queue.count_backlog()`: one query over the queue, joined
+  with `indexing_runs`. A lease that has expired counts as waiting (or
+  paused), not as embedding, because a worker can claim it again
+  (QUEUE-002); otherwise a worker that died would show parts "embedding"
+  until the next claim. Leased parts of a run asked to stop count as
+  embedding: a worker still holds them.
+- `count_parts_by_run()`: one grouped query for all runs; `/runs/list`
+  reports 0 and 0 for runs without queued parts.
+- `routes/embedding.py`: `_last_claim_at` (UTC, ISO 8601 with offset) is
+  set after the identity check, so refused claims do not count.
+- Tests: `tests/test_embedding_status.py` (10 tests, added to the unit
+  list in `run_tests.sh`). All 10 fail without the server change (checked
+  with the server files stashed). Unit suite 390 passed; full suite 476
+  passed with the 17 known failures and 1 collection error unchanged.
+- README: the queue paragraph mentions `GET /embedding/status`.
 
 ### M2: Backlog in the web client (Status: PENDING)
 
