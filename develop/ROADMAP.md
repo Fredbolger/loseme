@@ -41,6 +41,9 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 - Three-tier split complete (NO-TICKET.three-tier-split): the dashboard and
   run cards show what waits for embedding and when a worker last asked;
   deleting runs no longer leaves queued parts behind (2026-12-23)
+- Server, worker and web client report version and commit (`GET /version`,
+  worker log, web client header) and refuse or warn about another protocol;
+  the worker image shrank from 19 GB to 7 GB (2026-12-23)
 
 ## Now
 
@@ -58,18 +61,11 @@ Source: workflow setup, 2026-12-06
 ### Deployment and versioning: server on the NAS, development and GPU on MasterMind
 Server and Qdrant should run on the always-on NAS (the "Ryzen" of the
 vision: AOOSTAR WTR Pro, Ryzen, Proxmox with OpenMediaVault, 16 GB RAM);
-development and the GPU worker stay on MasterMind. A version developed on
-MasterMind must be easy to deploy to the NAS, and server, worker and
-clients must stay compatible. Today only the root `VERSION` is maintained;
-the package versions (`server/`, `core/`, `client/` pyproject, web
-client `package.json`) stay at 0.1.0, and nothing at runtime tells which
-version runs where. Needs a `design` session. Open: where Docker runs on
-the NAS (VM or LXC under Proxmox), the RAM budget (server about 3 GB with
-BGE-M3 on the CPU, plus Qdrant), how images get there (build on the NAS,
-registry, or export), moving the existing data. Versioning options raised:
-one version from `VERSION` for all parts, a `/version` endpoint with a
-protocol version that worker and clients check, the build (version, commit)
-stamped into every image, per-part versions with a compatibility table.
+development and the GPU worker stay on MasterMind, and a version developed
+there must be easy to deploy to the NAS. Decided in NO-TICKET.nas-deployment
+(option B: build on MasterMind, push to the Gitea registry, `deploy nas`
+pulls, restarts and checks `/version`). Done: version-stamp (VER-001,
+VER-002). Remaining changes, in order: registry-deploy, then move-to-nas.
 For move-to-nas (user, 2026-12-23): copy only the `chunks_dense_sparse`
 collection (705 MB on MasterMind); as its last step, delete the old ColBERT
 collection `chunks` (111 GB) on MasterMind once search latency on the Ryzen

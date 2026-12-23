@@ -144,12 +144,15 @@ the images report `unknown`:
 
 ```bash
 LOSEME_COMMIT=$(git rev-parse --short HEAD) docker compose -f docker-compose.server.yml build
-curl localhost:8000/version   # {"version": "0.11", "commit": "…", "protocol": 1}
+curl localhost:8000/version   # {"version": "0.12", "commit": "…", "protocol": 1}
 ```
 
-Server and worker also share a protocol number: the server refuses
-embedding requests from a worker with another protocol (HTTP 409), and the
-worker logs both versions and retries every 5 minutes. Requirements:
+Server, worker and web client also share a protocol number: the server
+refuses embedding requests from a worker with another protocol (HTTP 409),
+and the worker logs both versions and retries every 5 minutes. The web
+client shows its own and the server's version in the header and warns when
+the protocols differ. Pass `LOSEME_COMMIT` to the worker and client builds
+too. Requirements:
 `develop/specs/versions.md`.
 
 **`.env.server` variables:**

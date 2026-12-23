@@ -1,7 +1,8 @@
 ---
 ticket: NO-TICKET
 title: Every part reports its version and checks the protocol
-status: implemented
+status: archived
+archived: 2026-12-23
 scope: all
 decision: NO-TICKET.nas-deployment
 affects: [develop/specs/versions.md]
