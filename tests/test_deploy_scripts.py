@@ -257,6 +257,8 @@ def deploy_env(tmp_path):
     nas = tmp_path / "nas"
     (nas / "backups").mkdir(parents=True)
     (nas / ".env").write_text(f"COMPOSE_PROJECT_NAME=loseme\nLOSEME_HOST_ROOT=/srv/files\nLOSEME_TAG={OLD_TAG}\n")
+    (nas / ".env.server").write_text("LOSEME_API_KEY=x\n")
+    (nas / ".env.client").write_text("LOSEME_API_KEY=x\n")
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -401,6 +403,15 @@ class TestDeploy:
         assert "must not start with http" in result.stderr
         assert not any(c.startswith(("docker compose", "docker run")) for c in calls)
         assert (deploy_env.nas / ".env").read_text() == env_before
+
+    def test_unreadable_env_file_changes_nothing(self, deploy_env):
+        (deploy_env.nas / ".env.server").unlink()
+
+        result, calls = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode != 0
+        assert ".env.server is missing or not readable" in result.stderr
+        assert not any(c.startswith(("docker compose", "docker run")) for c in calls)
 
     def test_first_deploy_makes_no_backup(self, deploy_env):
         (deploy_env.nas / ".env").write_text("COMPOSE_PROJECT_NAME=loseme\n")

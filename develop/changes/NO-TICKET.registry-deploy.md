@@ -271,6 +271,10 @@ Alternatives considered:
   limit). The registry is used over the LAN instead: MasterMind pushes to
   the NAS's address with an `insecure-registries` entry, the NAS pulls from
   `localhost`; `--insecure` in the deploy's manifest check covers it.
+- First deploy stopped with `sed: can't read .env`: the env files on the
+  NAS were root's. `nas-host.sh` now checks that `.env`, `.env.server`
+  and `.env.client` are readable and names the file otherwise, before
+  changing anything; a test covers it (fails without the change).
 
 ### M3: First deploy to the NAS (Status: PENDING)
 

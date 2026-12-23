@@ -26,6 +26,9 @@ tag=${2:-}
 restore=false
 [ "${3:-}" = --restore ] && restore=true
 [ -f .env ] || die "no .env in $PWD (see README, 'Deploying to the NAS')"
+for env_file in .env .env.server .env.client; do
+  [ -r "$env_file" ] || die "$PWD/$env_file is missing or not readable by $(id -un) (chown it to this user); nothing changed"
+done
 
 # The tag and project from .env, as Compose reads them.
 env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
