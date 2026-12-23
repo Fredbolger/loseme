@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Release tagged images and deploy them to the NAS
-status: in-progress
+status: implemented
 scope: python
 decision: NO-TICKET.nas-deployment
 affects: [develop/specs/deployment.md]
@@ -181,7 +181,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Tagged images and release (Status: IMPLEMENTED)
+### M1: Tagged images and release (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] The Compose files take image registry and tag from `LOSEME_REGISTRY` and `LOSEME_TAG`, default to the local `:latest` images, and have no `core` service; `docker compose config` of each file shows `loseme-server:latest` without and `<registry>loseme-server:0.12-<commit>` with the variables (DEPLOY-001)
@@ -213,7 +213,7 @@ Alternatives considered:
   `loseme-worker:0.12-3b01798`. Compressed sizes: server 751 MB, web client
   246 MB, ingest sidecar 195 MB. Registry and images removed afterwards.
 
-### M2: Deploy, backup and rollback (Status: IMPLEMENTED)
+### M2: Deploy, backup and rollback (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `deploy nas <tag>` backs up both volumes before starting the new tag, names the backup after the time and the running tag, writes the tag into the NAS's `.env` and succeeds once `/version` reports it; covered by `tests/test_deploy_scripts.py` (DEPLOY-002)
@@ -276,7 +276,7 @@ Alternatives considered:
   and `.env.client` are readable and names the file otherwise, before
   changing anything; a test covers it (fails without the change).
 
-### M3: First deploy to the NAS (Status: IMPLEMENTED)
+### M3: First deploy to the NAS (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] Following the README, the NAS is set up and `scripts/release` then `scripts/deploy nas` on MasterMind bring up server, Qdrant, web client and ingest sidecar there; `curl <NAS>:8000/version` reports the released version and commit (DEPLOY-001, DEPLOY-002) (manual)
