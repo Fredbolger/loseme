@@ -177,7 +177,10 @@ if [ "$1" = manifest ]; then
 fi
 if [ "$1" = run ]; then
   for arg in "$@"; do
-    case "$arg" in /out/*.tar.gz) touch "$FAKE_NAS_DIR/backups/${arg#/out/}" ;; esac
+    case "$arg" in
+      *:/out) out_dir="${arg%:/out}" ;;
+      /out/*.tar.gz) touch "$out_dir/${arg#/out/}" ;;
+    esac
   done
 fi
 if [ "$1" = compose ] && [[ " $* " == *" logs "* ]]; then
@@ -339,6 +342,20 @@ class TestDeploy:
         assert "model loading failed" in result.stderr
         assert f"scripts/deploy nas {OLD_TAG} --restore" in result.stderr
         assert any("logs --tail 30 server" in c for c in calls)
+
+    def test_backups_go_to_the_backup_dir_from_env(self, deploy_env, tmp_path):
+        backup_dir = tmp_path / "backup-disk" / "loseme"
+        backup_dir.mkdir(parents=True)
+        with open(deploy_env.nas / ".env", "a") as env_file:
+            env_file.write(f"LOSEME_BACKUP_DIR={backup_dir}\n")
+        deploy_env.serve(NEW_TAG)
+
+        result, calls = deploy_env.run("nas", NEW_TAG)
+
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert [p.name.endswith(f"-{OLD_TAG}.tar.gz") for p in backup_dir.iterdir()] == [True]
+        assert deploy_env.backups() == []
+        assert f"{backup_dir}:/out" in calls[_index(calls, "tar czf")]
 
     def test_first_deploy_makes_no_backup(self, deploy_env):
         (deploy_env.nas / ".env").write_text("COMPOSE_PROJECT_NAME=loseme\n")

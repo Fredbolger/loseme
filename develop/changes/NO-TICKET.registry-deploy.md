@@ -250,6 +250,13 @@ Alternatives considered:
   the backup and kept dotfiles.
 - README section "Releasing and Deploying to the NAS" (written at the
   user's request while M1 was building).
+- During the NAS setup (2026-12-23): `LOSEME_BACKUP_DIR` in the NAS's
+  `.env` puts the backups elsewhere (the user's backup disk), default
+  `backups/` in the deploy directory; covered by a test (fails without the
+  change). README: OpenMediaVault's `_ssh` group, users without home
+  directory, copying MasterMind's `.env.server`. `.env.server.example`
+  now lists `qdrant-dense-sparse` (it still called `qdrant-hybrid`
+  required for bge-m3).
 
 ### M3: First deploy to the NAS (Status: PENDING)
 

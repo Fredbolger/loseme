@@ -6,8 +6,8 @@
 #   bash nas-host.sh deploy <tag> [--restore]
 #
 # Pulls the tag, stops the stack, backs up the metadata and Qdrant volumes
-# (named after the tag that was running; the newest LOSEME_KEEP_BACKUPS
-# kept), optionally restores the newest backup taken while <tag> ran,
+# into LOSEME_BACKUP_DIR from .env, default ./backups (named after the tag
+# that was running; the newest LOSEME_KEEP_BACKUPS kept), optionally restores the newest backup taken while <tag> ran,
 # writes LOSEME_TAG into .env, starts the stack and waits until
 # GET /version reports the tag's version and commit.
 set -euo pipefail
@@ -17,7 +17,6 @@ KEEP_BACKUPS=${LOSEME_KEEP_BACKUPS:-5}
 WAIT_SECONDS=${LOSEME_DEPLOY_WAIT_SECONDS:-300}
 POLL_SECONDS=${LOSEME_DEPLOY_POLL_SECONDS:-5}
 VERSION_URL=${LOSEME_VERSION_URL:-http://localhost:8000/version}
-BACKUP_DIR=$PWD/backups
 
 die() { echo "nas-host: $*" >&2; exit 1; }
 
@@ -33,6 +32,9 @@ env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 running=$(env_value LOSEME_TAG)
 project=$(env_value COMPOSE_PROJECT_NAME)
 project=${project:-loseme}
+# Backups go to LOSEME_BACKUP_DIR from .env (e.g. a backup disk), else ./backups.
+BACKUP_DIR=$(env_value LOSEME_BACKUP_DIR)
+BACKUP_DIR=${BACKUP_DIR:-$PWD/backups}
 volumes=(metadata qdrant_data)
 
 compose() { docker compose -f docker-compose.server.yml -f docker-compose.client.yml "$@"; }

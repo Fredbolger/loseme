@@ -282,19 +282,23 @@ ssh-copy-id <user>@<omv-vm-address>
 #     User <user>
 
 # on the NAS (OpenMediaVault VM)
-sudo usermod -aG docker <user>        # log in again afterwards
+sudo usermod -aG docker,_ssh <user>   # _ssh: OpenMediaVault allows SSH only to its members; log in again afterwards
 
 # check from MasterMind
 ssh nas docker ps
 ```
 
 **3. Directory on the NAS.** Holds the Compose files and the helper script
-(copied by every deploy), the env files and the backups. Put it on a data
-disk with a few GB free (about 1 GB per backup, 5 kept, plus the images):
+(copied by every deploy) and the env files; backups go to `backups/` in it
+or to `LOSEME_BACKUP_DIR` (about 1 GB each, 5 kept). On OpenMediaVault, put
+both on data disks (`/srv/dev-disk-by-…`) and create them as root, owned by
+the deploy user (OMV creates users without a home directory: create
+`/home/<user>` too, owned by the user, before `ssh-copy-id`):
 
 ```bash
 ssh nas mkdir -p /srv/loseme/backups
-scp .env.server.example nas:/srv/loseme/.env.server
+scp .env.server nas:/srv/loseme/.env.server     # MasterMind's, so model, chunker and key match the worker
+scp .env.server.example nas:/srv/loseme/.env.server   # or the template, on a fresh setup
 scp .env.client.example nas:/srv/loseme/.env.client
 ssh nas      # then create /srv/loseme/.env and edit the two env files there
 ```
@@ -307,6 +311,7 @@ ssh nas      # then create /srv/loseme/.env and edit the two env files there
 | `LOSEME_REGISTRY` | the registry prefix ending in a slash, as in `.env.deploy` |
 | `LOSEME_TAG` | written by every deploy; leave it out at first |
 | `LOSEME_HOST_ROOT` | the NAS folder with the files to index (mounted at `/mnt/userdata`) |
+| `LOSEME_BACKUP_DIR` | where backups go, e.g. a folder on a backup disk; default `backups/` in this directory |
 
 In `.env.server` set at least `LOSEME_API_KEY`, `LOSEME_DEVICE_ID`, and
 `LOSEME_EMBEDDING_MODEL` and `LOSEME_CHUNKER` equal to the worker's;
@@ -361,7 +366,7 @@ scripts/deploy nas 0.12-4d56f41    # a specific tag
 The deploy stops before changing anything if the registry lacks the tag.
 Otherwise, on the NAS, it pulls the images, stops the stack (about a minute
 of downtime), backs up the `metadata` and `qdrant_data` volumes to
-`backups/<UTC time>-<running tag>.tar.gz` (the 5 newest are kept), writes the
+`<backup dir>/<UTC time>-<running tag>.tar.gz` (the 5 newest are kept), writes the
 tag into `.env`, starts the stack and waits up to 5 minutes until
 `GET /version` reports the tag's version and commit. If it does not, it
 shows the server's last log lines and the rollback command, and fails; it
@@ -372,7 +377,7 @@ What runs where:
 
 ```bash
 curl -s http://<nas>:8000/version      # version, commit and protocol on the NAS
-ssh nas ls /srv/loseme/backups         # backups, named after the tag that was running
+ssh nas ls <backup dir>                # backups, named after the tag that was running
 ```
 
 ### Rolling back
