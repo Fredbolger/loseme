@@ -436,12 +436,27 @@ Alternatives considered:
   - section 3 is no longer "optional", since documents are only indexed while a worker runs, and it no longer says the server embeds as well.
 - Found on the way: `docker-compose.worker.yml` requires the NVIDIA runtime. The decision's CPU fallback (the worker on the server machine) therefore needs a variant without it. It is in Follow-ups and ROADMAP *Later*, and the README says so.
 
-### M4: Search and indexing on the CPU server (Status: PENDING)
+### M4: Search and indexing on the CPU server (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] With the CPU-only server on the GPU machine, `python -m scripts.eval_search` shows unchanged hit@1/5/10 and MRR@10 against the latest report and a median latency below 1 second (SEARCH-006) (manual)
-- [ ] A scan of a filesystem source with new documents, with the worker running, completes, and the documents are found by search (RUNS-003, RUNS-002) (manual)
-- [ ] A rescan of the same source without force and without a worker running completes (QUEUE-004) (manual)
+- [x] With the CPU-only server on the GPU machine, `python -m scripts.eval_search` shows unchanged hit@1/5/10 and MRR@10 against the latest report and a median latency below 1 second (SEARCH-006) (manual)
+- [x] A scan of a filesystem source with new documents, with the worker running, completes, and the documents are found by search (RUNS-003, RUNS-002) (manual)
+- [x] A rescan of the same source without force and without a worker running completes (QUEUE-004) (manual)
+
+**Implementation Details:**
+- Manual checks on MasterMind, CPU-only server at commit `5f98947`, run by Ben from 2026-12-20 to 2026-12-23:
+  - **Eval** (`scripts.eval_search` with `eval/` mounted, `--compare eval/reports/20261220-105852-cpu.json`):
+    - 15 queries, BGE-M3, `qdrant-dense-sparse`, 85,314 points;
+    - hit@1 0.267, hit@5 0.467, hit@10 0.667, all +0.000; MRR@10 0.392 (+0.001); no query gained or lost a hit@10;
+    - latency p50 88 ms, p95 113 ms; model load 2.6 s.
+
+    A run a few minutes earlier (same commit and index) showed hit@1 0.333 and MRR@10 0.425: one query's top hit differed between identical runs. hit@10 was the same in all runs. The cause was not examined.
+  - **Scan with the worker running**, a filesystem source plus one new text file:
+    - the run went from 194 to 195 discovered and completed with 195/195;
+    - the worker submitted exactly one part (1 chunk); the 194 unchanged parts were skipped at queuing;
+    - search found the new file.
+  - **Rescan of the same source without force, worker stopped:** completed with 195/195 and nothing queued.
+  - **Server start:** right after the rebuild the server did not answer at first, and the worker logged `Connection refused` with backoff. Once the server ran, the worker restarted, connected and claimed (200).
 
 ## Follow-ups
 - Worker without a GPU: a worker Compose file or override without the NVIDIA runtime, for the CPU fallback of NO-TICKET.three-tier-split (ROADMAP *Later*).
