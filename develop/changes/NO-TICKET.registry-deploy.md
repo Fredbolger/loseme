@@ -276,11 +276,32 @@ Alternatives considered:
   and `.env.client` are readable and names the file otherwise, before
   changing anything; a test covers it (fails without the change).
 
-### M3: First deploy to the NAS (Status: PENDING)
+### M3: First deploy to the NAS (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] Following the README, the NAS is set up and `scripts/release` then `scripts/deploy nas` on MasterMind bring up server, Qdrant, web client and ingest sidecar there; `curl <NAS>:8000/version` reports the released version and commit (DEPLOY-001, DEPLOY-002) (manual)
-- [ ] A second release deployed over the first leaves a backup named after the first tag; `scripts/deploy nas <first tag> --restore` brings back the first tag and a source added in between is gone (DEPLOY-002, DEPLOY-003) (manual)
+- [x] Following the README, the NAS is set up and `scripts/release` then `scripts/deploy nas` on MasterMind bring up server, Qdrant, web client and ingest sidecar there; `curl <NAS>:8000/version` reports the released version and commit (DEPLOY-001, DEPLOY-002) (manual)
+- [x] A second release deployed over the first leaves a backup named after the first tag; `scripts/deploy nas <first tag> --restore` brings back the first tag and a source added in between is gone (DEPLOY-002, DEPLOY-003) (manual)
+
+**Implementation Details:**
+- 2026-12-23, user on MasterMind and the NAS (OpenMediaVault VM): Forgejo
+  registry on the LAN at port 3030 (MasterMind pushes to the NAS's address
+  with an `insecure-registries` entry, the NAS pulls from `localhost`),
+  deploy user `loseme` (in `_ssh` and `docker`, home directory created by
+  hand), deploy directory on the Docker disk, backups on the backup disk
+  (`LOSEME_BACKUP_DIR`), web client on port 3100 and sidecar on 3101
+  (3000 and 3001 are taken).
+- First deploy: `scripts/release` pushed `0.12-d707d1a`, `scripts/deploy
+  nas` ended with `deployed 0.12-d707d1a: {"version":"0.12","commit":"d707d1a","protocol":1}`,
+  the same answer from MasterMind.
+- Second release deployed over it, a filesystem source added and scanned
+  (no worker serves the NAS yet, so its parts waited), then `scripts/deploy
+  nas 0.12-d707d1a --restore`: the source was gone (user).
+- Problems met on the way, each fixed in M2 (see there): `https://` in
+  `LOSEME_REGISTRY`, Cloudflare's upload limit, taken ports, root-owned
+  env files.
+- Found: the dashboard's "+ Add Filesystem Source" button uses colour
+  classes the theme lacks and renders as plain text; the empty state says
+  sources are added from the CLI. Pre-existing; ROADMAP *Later*.
 
 ## Follow-ups
 

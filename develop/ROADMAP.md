@@ -100,6 +100,13 @@ Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (T3.0)
 
 ## Later
 
+### Web client: "Add Filesystem Source" looks like plain text
+The dashboard's "+ Add Filesystem Source" button uses `bg-primary` and
+`text-primary-foreground`, which the Tailwind theme does not define, so it
+has no background or frame; the empty source list says sources are added
+"from the CLI". Found during the first NAS deploy.
+Source: Ben, 2026-12-23
+
 ### Client shows API errors as "No monitored sources yet"
 The Next.js dashboard has no error state: a 401 (wrong API key) or an
 unreachable `LOSEME_API_URL` looks exactly like an empty source list.
