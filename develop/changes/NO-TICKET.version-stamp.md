@@ -161,7 +161,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Version and protocol in server and worker (Status: IMPLEMENTED)
+### M1: Version and protocol in server and worker (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `GET /version` returns version (from `VERSION`), commit (from `LOSEME_COMMIT`, else "unknown") and protocol, without an API key (VER-001); covered by tests
