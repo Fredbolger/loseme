@@ -35,6 +35,9 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
   instead of 0.733 on the eval set. The query-time reranker of
   NO-TICKET.vector-storage-size was dropped: none met 1 s on the CPU without
   hurting quality (2026-12-20)
+- Server without GPU: documents are embedded only by the GPU worker, search
+  runs on the CPU (88 ms p50, eval unchanged); unchanged parts are skipped
+  when queued, so rescans complete while the worker is off (2026-12-23)
 
 ## Now
 
@@ -50,17 +53,17 @@ previews, LLM answers, ML labels, API auth.
 Source: workflow setup, 2026-12-06
 
 ### Three-tier split: server without GPU, occasional GPU worker
-Today one server container embeds everything and expects a GPU. The vision
-splits this: an always-on amd64 server (Ryzen, no GPU) stores the databases,
+The vision splits the system: an always-on amd64 server (Ryzen, no GPU) stores the databases,
 embeds only queries and holds new documents; a GPU machine that is switched
 on occasionally embeds the backlog in bulk. Decided in
 NO-TICKET.three-tier-split (option A: the GPU worker pulls leased batches
 over the server API); the storage side is done (NO-TICKET.vector-storage-size,
-dense + sparse only). Its first two changes are done:
+dense + sparse only). Three of its four changes are done:
 NO-TICKET.embedding-leases (leased queue, `POST /embedding/claim` and
-`/embedding/results`) and NO-TICKET.gpu-embedding-worker (worker container,
-`docker-compose.worker.yml`). Next: `refine` the remaining two, in order
-cpu-query-server → pending-embedding-status.
+`/embedding/results`), NO-TICKET.gpu-embedding-worker (worker container,
+`docker-compose.worker.yml`) and NO-TICKET.cpu-query-server (the server
+embeds only queries, CPU-only image). Next: `refine`
+pending-embedding-status.
 Source: Ben, 2026-12-06 (`develop/VISION.md`)
 
 ### Versioning across server, worker and clients
@@ -185,11 +188,6 @@ store calls a method `qdrant-client` lacks; dense-sparse does not implement
 it). Replace with Qdrant snapshots or remove.
 Source: NO-TICKET.dense-sparse-collection (Follow-ups)
 
-### Server image: torchvision does not match torch
-Importing `sentence_transformers` fails in the image (`torchvision::nms does
-not exist`), so `sentence-transformer:` embedding models are broken there.
-Source: NO-TICKET.dense-sparse-collection (Follow-ups)
-
 ### qdrant-client and Qdrant server versions drift apart
 Client 1.20 against server 1.16.3 triggers an incompatibility warning; pin
 the client or upgrade the server.
@@ -243,11 +241,6 @@ The CPU fallback of NO-TICKET.three-tier-split (worker on the server machine)
 needs a worker Compose file or override without `runtime: nvidia` and the
 GPU reservation; `docker-compose.worker.yml` requires them.
 Source: NO-TICKET.cpu-query-server, 2026-12-20
-
-### Replace the busy-poll indexing loop
-`run_indexing_process` polls with `time.sleep(0.01)`; Celery vs. a lighter
-mechanism needs a decision (T4.3).
-Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 4)
 
 ### Add metadata DB indexes
 Indexes on `document_parts(source_type)`, `(chunker_name, chunker_version)`,

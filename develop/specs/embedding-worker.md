@@ -26,17 +26,17 @@ when its lease expires (QUEUE-002).
   When the worker is stopped after submitting P1
   Then P1 is stored and P2 stays leased until its lease expires.
 
-### WORKER-002: Worker results equal in-process indexing
-For the same part, chunker and model, the worker produces the same chunks as
-the server's own indexing: the same chunk IDs, texts, indexes and locators,
-and the same vectors. It sends only the vectors the claim response names
-(QUEUE-007).
-**Rationale:** search must not depend on which of the two embedded a part,
-and a part re-embedded by the other one replaces its chunks exactly.
+### WORKER-002: Worker results are reproducible
+For the same part, chunker and model, the worker always produces the same
+chunks: the same chunk IDs (derived from the part, its checksum and the
+chunk index), texts, indexes and locators, and the same vectors. It sends
+only the vectors the claim response names (QUEUE-007).
+**Rationale:** a part re-embedded by any worker replaces its chunks exactly,
+and search does not depend on which worker embedded it.
 
 **Scenarios:**
 - Given part P and the `simple` chunker
-  When the worker embeds P and the server ingests P in-process
+  When two workers embed P one after the other
   Then both store the same chunk IDs, texts and dense vectors.
 - Given a claim response naming `"colbert": false`
   When the worker submits a part embedded with BGE-M3
@@ -84,3 +84,4 @@ without losing anything (decision: stateless SHOULD).
 
 ## History
 - NO-TICKET.gpu-embedding-worker: GPU embedding worker (WORKER-001, WORKER-002, WORKER-003, WORKER-004)
+- NO-TICKET.cpu-query-server: Server without document embedding and GPU (WORKER-002)

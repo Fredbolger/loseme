@@ -95,6 +95,21 @@ where browsers withhold the APIs reserved for secure contexts.
   When the user sends the query "invoice"
   Then the query appears in the conversation and a search request is sent to the server.
 
+### SEARCH-006: Search runs without a GPU
+The server needs no GPU. It embeds each search query on its CPU with the
+configured embedding model, the model the stored document vectors were made
+with. With BGE-M3 and the storage mode `qdrant-dense-sparse`, the median
+search over the evaluation set takes less than 1 second.
+**Rationale:** the always-on server has no GPU; queries must be embedded
+with the documents' model or the vectors do not match
+(NO-TICKET.three-tier-split, NO-TICKET.vector-storage-size).
+
+**Scenarios:**
+- Given the server container started without a GPU, with BGE-M3 and `qdrant-dense-sparse`
+  When the evaluation set is run against it
+  Then hit@1/5/10 and MRR@10 equal those of the latest report, and the median latency is below 1 second.
+
 ## History
 - NO-TICKET.dense-sparse-collection: Dense and sparse vector collection without ColBERT (SEARCH-001, SEARCH-002, SEARCH-003, SEARCH-004)
 - NO-TICKET.client-ids-over-http: Web client search works over plain HTTP (SEARCH-005)
+- NO-TICKET.cpu-query-server: Server without document embedding and GPU (SEARCH-006)

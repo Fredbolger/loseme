@@ -1,12 +1,13 @@
 ---
 ticket: NO-TICKET
 title: Server without document embedding and GPU
-status: implemented
+status: archived
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md, develop/specs/embedding-worker.md, develop/specs/search.md]
 supersedes: []
 created: 2026-12-20
+archived: 2026-12-23
 ---
 
 # Server without document embedding and GPU

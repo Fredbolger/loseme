@@ -1,9 +1,8 @@
 # Embedding queue
 
 ## Purpose
-How document parts waiting for chunking and embedding are handed out to the
-server's own indexing loop and to embedding workers, and how their results
-come back.
+How document parts waiting for chunking and embedding are handed out to
+embedding workers, and how their results come back.
 
 ## Requirements
 
@@ -14,7 +13,8 @@ runs that are running and not asked to stop, each with a lease token and the
 time the lease expires, and with everything needed to chunk it (text,
 metadata, locators, extractor). A leased part is not handed out again while
 its lease lasts. Two claims that arrive at the same moment never receive the
-same part. The server's own indexing loop claims parts the same way.
+same part. Claims are the only way parts leave the queue for embedding; the
+server does not embed documents itself (RUNS-003).
 **Rationale:** a worker switched off mid-batch must lose nothing, and two
 claimants must never embed the same part (legacy T1.3).
 
@@ -59,20 +59,26 @@ another model or chunks of another chunker would silently corrupt results.
   Then the server answers 409 with `bge-m3`, `simple`, `1.0`, and no part is leased.
 
 ### QUEUE-004: Unchanged parts are not handed out
-Before leasing a part, the server applies the skip check of ingestion: a
-part already indexed with the same checksum and extractor name and version
-is marked processed in its run, counted as indexed and removed from the
-queue without being handed out. In a run started with forced re-processing
-every part is handed out.
-**Rationale:** the GPU machine should only spend time on parts that need it.
+The server applies a skip check when a part is queued and again before it
+leases a part: a part already indexed with the same checksum and extractor
+name and version is marked processed in its run and counted as discovered
+and indexed. At queuing it does not enter the queue; at a claim it leaves
+the queue without being handed out (it may have been indexed since it was
+queued, e.g. by another run). In a run started with forced re-processing
+every part is queued and handed out.
+**Rationale:** the GPU machine should only spend time on parts that need it,
+and a rescan of an unchanged source completes while it is off.
 
 **Scenarios:**
-- Given part P already indexed with checksum `c1`, and queued again with checksum `c1`
+- Given part P already indexed with checksum `c1`, and a running run without forced re-processing
+  When P is queued again with checksum `c1`
+  Then P does not enter the queue, and the run's discovered and indexed counts rise by 1.
+- Given the same P in a run started with forced re-processing
+  When P is queued
+  Then P enters the queue and a claim hands it out.
+- Given P queued with checksum `c1` while not yet indexed, and then indexed with `c1` by another run
   When a claim arrives
   Then P is not handed out, the run's indexed count rises by 1, and P leaves the queue.
-- Given the same P in a run started with forced re-processing
-  When a claim arrives
-  Then P is handed out.
 
 ### QUEUE-005: Submitting results
 A claimant submits, per leased part, its lease token and the part's chunks,
@@ -182,3 +188,4 @@ and does not send per-token vectors the server would discard.
 ## History
 - NO-TICKET.embedding-leases: Leased embedding queue with claim and results API (QUEUE-001, QUEUE-002, QUEUE-003, QUEUE-004, QUEUE-005; QUEUE-006 promoted from its Design and Implementation Details at sync)
 - NO-TICKET.gpu-embedding-worker: GPU embedding worker (QUEUE-007)
+- NO-TICKET.cpu-query-server: Server without document embedding and GPU (QUEUE-001, QUEUE-004)
