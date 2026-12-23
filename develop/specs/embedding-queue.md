@@ -185,7 +185,37 @@ and does not send per-token vectors the server would discard.
   When a claim succeeds with no part to hand out
   Then the response has no parts and names `"colbert": true`.
 
+### QUEUE-008: The embedding backlog is reported
+`GET /embedding/status` reports, over all runs, the queued parts by state:
+`waiting` (pending, or with an expired lease, in running runs not asked to
+stop: a worker can claim them), `embedding` (leased, the lease not
+expired), `paused` (pending, or with an expired lease, in other runs, such
+as interrupted runs or runs asked to stop) and `failed`, and
+`last_claim_at`, the time of the last claim any worker made since the
+server started, or null. Parts whose run no longer exists are not counted.
+It needs the `X-API-Key` header like every API route. The web client's dashboard shows the waiting and
+embedding parts and when a worker last asked for work.
+**Rationale:** documents are embedded only while a worker runs; the user
+must see whether the backlog waits for the GPU machine or is being worked
+on (NO-TICKET.three-tier-split).
+
+**Scenarios:**
+- Given a running run with parts P1 and P2 pending, P3 leased and P4 failed, and an interrupted run with part P5 pending
+  When the embedding status is requested
+  Then it reports waiting 2, embedding 1, paused 1 and failed 1.
+- Given a pending part whose run no longer exists
+  When the embedding status is requested
+  Then the part is not counted.
+- Given no worker has claimed since the server started
+  When the embedding status is requested
+  Then `last_claim_at` is null
+  And after a worker's claim, even one that receives no parts, it is the time of that claim.
+- Given the status reports 2 waiting parts and a claim 5 minutes ago
+  When the user opens the dashboard of the web client
+  Then it shows 2 parts waiting for embedding and that a worker last asked 5 minutes ago.
+
 ## History
 - NO-TICKET.embedding-leases: Leased embedding queue with claim and results API (QUEUE-001, QUEUE-002, QUEUE-003, QUEUE-004, QUEUE-005; QUEUE-006 promoted from its Design and Implementation Details at sync)
 - NO-TICKET.gpu-embedding-worker: GPU embedding worker (QUEUE-007)
 - NO-TICKET.cpu-query-server: Server without document embedding and GPU (QUEUE-001, QUEUE-004)
+- NO-TICKET.pending-embedding-status: Show what waits for embedding (QUEUE-008)

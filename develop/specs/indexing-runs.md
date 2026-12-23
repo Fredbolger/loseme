@@ -56,7 +56,48 @@ documents are embedded only by workers, so there is one embedding pipeline.
   Then the run is interrupted and a claim receives none of its parts
   And after it is resumed, a claim receives them.
 
+### RUNS-004: Runs show the parts that wait for embedding
+The run list reports for each run its parts that wait for embedding
+(pending or leased) and its failed parts. A run card of the web client
+shows a running run with waiting parts as waiting for embedding, with their
+number, and shows failed parts when there are any.
+**Rationale:** a run whose discovery has ended stays running until a worker
+has embedded its parts (RUNS-002, RUNS-003); its card must say why.
+
+**Scenarios:**
+- Given a run whose discovery has stopped, with 3 parts pending, 1 leased and 1 failed
+  When the run list is requested
+  Then the run reports 4 waiting parts and 1 failed part.
+- Given that run in the web client
+  When its run card is shown
+  Then it reads "Waiting for embedding: 4" and "Failed: 1".
+- Given a completed run without failed parts
+  When its run card is shown
+  Then it shows neither a waiting nor a failed count.
+
+### RUNS-005: Deleting a run removes its queued parts
+Deleting a run, or all runs, also removes their parts from the embedding
+queue. Queued parts whose run no longer exists are removed when the server
+starts.
+**Rationale:** no worker can claim parts of a deleted run (QUEUE-001) and no
+resume reaches them; they would stay in the queue forever and distort the
+backlog (QUEUE-008). Their documents are queued again by the next scan of
+their source.
+
+**Scenarios:**
+- Given a run with 2 pending parts and another run with 1 pending part
+  When the first run is deleted
+  Then its 2 parts are no longer queued
+  And the other run's part still is.
+- Given queued parts of several runs
+  When all runs are cleared
+  Then the queue is empty.
+- Given a database with queued parts whose run no longer exists
+  When the server starts
+  Then those parts are removed and the parts of existing runs are kept.
+
 ## History
 - NO-TICKET.paperless-filter-or: Paperless filters combine with OR (RUNS-001)
 - NO-TICKET.embedding-leases: Leased embedding queue with claim and results API (RUNS-002)
 - NO-TICKET.cpu-query-server: Server without document embedding and GPU (RUNS-002, RUNS-003)
+- NO-TICKET.pending-embedding-status: Show what waits for embedding (RUNS-004, RUNS-005)

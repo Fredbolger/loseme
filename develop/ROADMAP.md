@@ -38,6 +38,9 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 - Server without GPU: documents are embedded only by the GPU worker, search
   runs on the CPU (88 ms p50, eval unchanged); unchanged parts are skipped
   when queued, so rescans complete while the worker is off (2026-12-23)
+- Three-tier split complete (NO-TICKET.three-tier-split): the dashboard and
+  run cards show what waits for embedding and when a worker last asked;
+  deleting runs no longer leaves queued parts behind (2026-12-23)
 
 ## Now
 
@@ -52,30 +55,22 @@ list in the hand-over of the workflow setup: ingestion runs, sources, search,
 previews, LLM answers, ML labels, API auth.
 Source: workflow setup, 2026-12-06
 
-### Three-tier split: server without GPU, occasional GPU worker
-The vision splits the system: an always-on amd64 server (Ryzen, no GPU) stores the databases,
-embeds only queries and holds new documents; a GPU machine that is switched
-on occasionally embeds the backlog in bulk. Decided in
-NO-TICKET.three-tier-split (option A: the GPU worker pulls leased batches
-over the server API); the storage side is done (NO-TICKET.vector-storage-size,
-dense + sparse only). Three of its four changes are done:
-NO-TICKET.embedding-leases (leased queue, `POST /embedding/claim` and
-`/embedding/results`), NO-TICKET.gpu-embedding-worker (worker container,
-`docker-compose.worker.yml`) and NO-TICKET.cpu-query-server (the server
-embeds only queries, CPU-only image). Next: `refine`
-pending-embedding-status.
-Source: Ben, 2026-12-06 (`develop/VISION.md`)
-
-### Versioning across server, worker and clients
-Only the root `VERSION` is maintained; the package versions (`server/`,
-`core/`, `client/` pyproject, web client `package.json`) stay at 0.1.0, and
-nothing at runtime tells which version runs where. Server, GPU worker and
-clients are built and deployed on different machines at different times.
-Run a `design` session after NO-TICKET.cpu-query-server. Options raised:
+### Deployment and versioning: server on the NAS, development and GPU on MasterMind
+Server and Qdrant should run on the always-on NAS (the "Ryzen" of the
+vision: AOOSTAR WTR Pro, Ryzen, Proxmox with OpenMediaVault, 8 GB RAM);
+development and the GPU worker stay on MasterMind. A version developed on
+MasterMind must be easy to deploy to the NAS, and server, worker and
+clients must stay compatible. Today only the root `VERSION` is maintained;
+the package versions (`server/`, `core/`, `client/` pyproject, web
+client `package.json`) stay at 0.1.0, and nothing at runtime tells which
+version runs where. Needs a `design` session. Open: where Docker runs on
+the NAS (VM or LXC under Proxmox), the RAM budget (server about 3 GB with
+BGE-M3 on the CPU, plus Qdrant), how images get there (build on the NAS,
+registry, or export), moving the existing data. Versioning options raised:
 one version from `VERSION` for all parts, a `/version` endpoint with a
 protocol version that worker and clients check, the build (version, commit)
 stamped into every image, per-part versions with a compatibility table.
-Source: Ben, 2026-12-20
+Source: Ben, 2026-12-20 and 2026-12-23
 
 ### Correctness bugs in queue, runs and rescan
 `clear_queue` calls the wrong function (T1.4), rescans share the literal run
@@ -256,6 +251,12 @@ Source: legacy `LOSEME_ARCHITECTURE_SPECS.md` (Phase 5)
 `GET /ml-labels/export` (JSONL for training; decide where document text
 comes from), bulk-assign labels from the Sources list.
 Source: legacy `ml-labels-implementation-plan.md` (§9)
+
+### Next.js client: two Vitest files never ran
+`lib/source-tree.test.ts` and `lib/merge-search-results.test.ts` import
+`../source-tree` and `../merge-search-results`, one directory too high, so
+`npm test` fails to load them (since the client was added).
+Source: NO-TICKET.pending-embedding-status (Follow-ups)
 
 ### Next.js client bugs (unverified)
 Reported July 2026, status unknown: scan only works with forced re-index;

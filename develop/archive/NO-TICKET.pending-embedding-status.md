@@ -1,7 +1,8 @@
 ---
 ticket: NO-TICKET
 title: Show what waits for embedding
-status: implemented
+status: archived
+archived: 2026-12-23
 scope: all
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md]
@@ -44,12 +45,13 @@ Out of scope:
 
 ##### QUEUE-008: The embedding backlog is reported
 `GET /embedding/status` reports, over all runs, the queued parts by state:
-`waiting` (pending in runs that are running), `embedding` (leased),
-`paused` (pending in runs that are interrupted or asked to stop) and
-`failed`, and `last_claim_at`, the time of the last claim any worker made
-since the server started, or null. Parts whose run no longer exists are
-not counted. It needs the `X-API-Key` header like
-every API route. The web client's dashboard shows the waiting and
+`waiting` (pending, or with an expired lease, in running runs not asked to
+stop: a worker can claim them), `embedding` (leased, the lease not
+expired), `paused` (pending, or with an expired lease, in other runs, such
+as interrupted runs or runs asked to stop) and `failed`, and
+`last_claim_at`, the time of the last claim any worker made since the
+server started, or null. Parts whose run no longer exists are not counted.
+It needs the `X-API-Key` header like every API route. The web client's dashboard shows the waiting and
 embedding parts and when a worker last asked for work.
 **Rationale:** documents are embedded only while a worker runs; the user
 must see whether the backlog waits for the GPU machine or is being worked
@@ -99,8 +101,8 @@ queue. Queued parts whose run no longer exists are removed when the server
 starts.
 **Rationale:** no worker can claim parts of a deleted run (QUEUE-001) and no
 resume reaches them; they would stay in the queue forever and distort the
-backlog (QUEUE-008). On MasterMind 6184 such parts of 8 deleted runs were
-found. Their documents are queued again by the next scan of their source.
+backlog (QUEUE-008). Their documents are queued again by the next scan of
+their source.
 
 **Scenarios:**
 - Given a run with 2 pending parts and another run with 1 pending part
