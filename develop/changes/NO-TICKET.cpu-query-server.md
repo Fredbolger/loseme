@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Server without document embedding and GPU
-status: in-progress
+status: implemented
 scope: python
 decision: NO-TICKET.three-tier-split
 affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md, develop/specs/embedding-worker.md, develop/specs/search.md]
@@ -407,7 +407,7 @@ Alternatives considered:
 - For sync: the ROADMAP *Later* entry "Replace the busy-poll indexing loop" (T4.3) is resolved by this change.
 - Tests (dev machine, scratch venv): `run_tests.sh unit` 380 passed. Full suite 466 passed, 17 failed, 1 collection error; the failures are the same as before.
 
-### M3: CPU-only server image (Status: IMPLEMENTED)
+### M3: CPU-only server image (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `docker compose -f docker-compose.server.yml config` shows no `runtime: nvidia`, GPU reservation or `NVIDIA_*` variable (SEARCH-006); command output
@@ -436,7 +436,7 @@ Alternatives considered:
   - section 3 is no longer "optional", since documents are only indexed while a worker runs, and it no longer says the server embeds as well.
 - Found on the way: `docker-compose.worker.yml` requires the NVIDIA runtime. The decision's CPU fallback (the worker on the server machine) therefore needs a variant without it. It is in Follow-ups and ROADMAP *Later*, and the README says so.
 
-### M4: Search and indexing on the CPU server (Status: IMPLEMENTED)
+### M4: Search and indexing on the CPU server (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] With the CPU-only server on the GPU machine, `python -m scripts.eval_search` shows unchanged hit@1/5/10 and MRR@10 against the latest report and a median latency below 1 second (SEARCH-006) (manual)
