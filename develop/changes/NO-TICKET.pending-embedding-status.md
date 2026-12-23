@@ -159,14 +159,14 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Backlog in the API (Status: PARTIALLY_DONE)
+### M1: Backlog in the API (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] `GET /embedding/status` reports waiting, embedding, paused and failed parts as in QUEUE-008's first scenario, and requires the API key (QUEUE-008); covered by tests
 - [x] `last_claim_at` is null before the first claim, set by a claim without parts, and not set by a refused claim (QUEUE-008); covered by tests
 - [x] `/runs/list` reports `waiting_part_count` and `failed_part_count` as in RUNS-004's first scenario (RUNS-004); covered by a test
 - [x] Deleting one run or all runs removes their queued parts, migration 015 removes queued parts without a run and keeps the others, and the status does not count parts without a run (RUNS-005, QUEUE-008); covered by tests
-- [ ] On MasterMind, after the server restart the status no longer reports the 6184 parts of deleted runs (RUNS-005) (manual)
+- [x] On MasterMind, after the server restart the status no longer reports the 6184 parts of deleted runs (RUNS-005) (manual)
 
 **Implementation Details:**
 - `document_parts_queue.count_backlog()`: one query over the queue, joined
@@ -194,7 +194,7 @@ Alternatives considered:
   and 1 collection error unchanged.
 - README: the queue paragraph mentions `GET /embedding/status`.
 
-### M2: Backlog in the web client (Status: PENDING)
+### M2: Backlog in the web client (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] The dashboard tile shows waiting and embedding parts and the time of the last claim, or that no worker asked since the server started (QUEUE-008); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`
