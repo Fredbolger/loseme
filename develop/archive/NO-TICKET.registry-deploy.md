@@ -1,7 +1,8 @@
 ---
 ticket: NO-TICKET
 title: Release tagged images and deploy them to the NAS
-status: implemented
+status: archived
+archived: 2026-12-23
 scope: python
 decision: NO-TICKET.nas-deployment
 affects: [develop/specs/deployment.md]

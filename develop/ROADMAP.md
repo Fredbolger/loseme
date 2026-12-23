@@ -44,6 +44,9 @@ in `develop/archive/legacy/`; their task IDs (T1.3, …) refer to
 - Server, worker and web client report version and commit (`GET /version`,
   worker log, web client header) and refuse or warn about another protocol;
   the worker image shrank from 19 GB to 7 GB (2026-12-23)
+- Release and deploy: `scripts/release` pushes tagged images to Forgejo,
+  `scripts/deploy nas` backs up, switches and checks the version, and rolls
+  back with `--restore`; first deploy to the NAS (2026-12-23)
 
 ## Now
 
@@ -65,7 +68,10 @@ development and the GPU worker stay on MasterMind, and a version developed
 there must be easy to deploy to the NAS. Decided in NO-TICKET.nas-deployment
 (option B: build on MasterMind, push to the Gitea registry, `deploy nas`
 pulls, restarts and checks `/version`). Done: version-stamp (VER-001,
-VER-002). Remaining changes, in order: registry-deploy, then move-to-nas.
+VER-002), registry-deploy (DEPLOY-001 to DEPLOY-003; the NAS runs the
+server, Qdrant, web client on port 3100 and ingest sidecar from Forgejo's
+registry on the LAN, still without data). Remaining: move-to-nas, which
+also points the worker at the NAS (it still feeds MasterMind's server).
 For move-to-nas (user, 2026-12-23): copy only the `chunks_dense_sparse`
 collection (705 MB on MasterMind); as its last step, delete the old ColBERT
 collection `chunks` (111 GB) on MasterMind once search latency on the Ryzen
