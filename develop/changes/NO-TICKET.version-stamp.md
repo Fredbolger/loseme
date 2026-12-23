@@ -210,12 +210,38 @@ Alternatives considered:
   in `docker image ls`"; that figure counts the compressed copy as well,
   so the user agreed to measure the layers (2026-12-23).
 
-### M2: Versions in the web client (Status: PENDING)
+### M2: Versions in the web client (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] The header shows the web client's and the server's version and commit (VER-001); the texts covered by Vitest tests in `lib/version.test.ts`, the rendering checked with `tsc`
-- [ ] A protocol mismatch shows a warning naming both versions (VER-002); covered by Vitest tests in `lib/version.test.ts`
-- [ ] A Python test fails when `WEB_PROTOCOL` in `lib/version.ts` differs from the server's protocol number (VER-002)
+- [x] The header shows the web client's and the server's version and commit (VER-001); the texts covered by Vitest tests in `lib/version.test.ts`, the rendering checked with `tsc`
+- [x] A protocol mismatch shows a warning naming both versions (VER-002); covered by Vitest tests in `lib/version.test.ts`
+- [x] A Python test fails when `WEB_PROTOCOL` in `lib/version.ts` differs from the server's protocol number (VER-002)
+
+**Implementation Details:**
+- `lib/version.ts`: `WEB_PROTOCOL = 1`, the build's version and commit
+  (`WEB_BUILD`), and the pure texts `versionLabel`, `versionsLine`
+  ("web 0.12 (4d56f41) · server 0.12 (9b6f55d)", "server unknown" until
+  `/version` answers) and `protocolWarning` (null when the protocols match
+  or the server's is unknown). 7 Vitest tests in `lib/version.test.ts`.
+- `hooks/useServerVersion.ts` fetches `/version` every 5 minutes. The
+  header shows the versions line on the right; a mismatch adds an alert
+  bar under the header naming both versions and protocols.
+- `next.config.js` reads `VERSION` (`LOSEME_VERSION_FILE`, else the
+  repository root) and `LOSEME_COMMIT` and inlines them as
+  `LOSEME_WEB_VERSION` and `LOSEME_WEB_COMMIT`, so `npm run dev` on
+  MasterMind shows the version too (commit `unknown` unless set).
+  `client/npm/Dockerfile` copies `VERSION` and takes `LOSEME_COMMIT` in
+  the build and runtime stages; `docker-compose.client.yml` passes it.
+- `tests/test_version.py::test_web_client_protocol_equals_the_servers`
+  reads `WEB_PROTOCOL` from `lib/version.ts`; it failed with
+  `WEB_PROTOCOL = 2` (`assert 2 == 1`) and passes with 1.
+- Checks: Vitest 27 passed (the two known broken files
+  `lib/merge-search-results.test.ts` and `lib/source-tree.test.ts` still
+  fail to load, as before); `tsc` reports errors only in those two files;
+  Python unit suite 407 passed. The client image built with
+  `LOSEME_COMMIT=stampck` (1.2 GB, 246 MB compressed) has
+  `"0.11",commit:"stampck",protocol:1` in its layout bundle; removed
+  afterwards.
 
 ### M3: Check on MasterMind (Status: PENDING)
 

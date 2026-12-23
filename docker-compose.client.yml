@@ -9,6 +9,8 @@ services:
     build:
       context: .
       dockerfile: client/npm/Dockerfile
+      args:
+        LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}
     image: loseme-client-npm:latest
     ports:
       - "3000:3000"

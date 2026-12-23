@@ -1,4 +1,4 @@
-"""Version stamp and protocol (NO-TICKET.version-stamp, M1).
+"""Version stamp and protocol (NO-TICKET.version-stamp, M1 and M2).
 
 VER-001: GET /version reports version, commit and protocol without an API
 key; the worker logs its own at start. VER-002: claims and results with
@@ -8,6 +8,7 @@ worker against it.
 """
 import json
 import logging
+import re
 from unittest.mock import patch
 
 import httpx
@@ -143,3 +144,16 @@ class TestWorker:
         assert f"protocol {PROTOCOL + 1}" in message and f"protocol {PROTOCOL}," in message
         assert f"server {REPO_VERSION} (9b6f55d)" in message
         assert _rows()["p1"]["state"] == "pending"
+
+
+# --- VER-002: the web client speaks the same protocol ------------------------
+
+WEB_VERSION_TS = version_module.Path(version_module.__file__).resolve().parents[2] / "client/npm/web-next/lib/version.ts"
+
+
+def test_web_client_protocol_equals_the_servers():
+    match = re.search(r"^export const WEB_PROTOCOL = (\d+);$", WEB_VERSION_TS.read_text(), re.MULTILINE)
+    assert match, f"WEB_PROTOCOL not found in {WEB_VERSION_TS}"
+    assert int(match.group(1)) == PROTOCOL, (
+        f"WEB_PROTOCOL in lib/version.ts is {match.group(1)}, PROTOCOL in loseme_core is {PROTOCOL}; bump both"
+    )
