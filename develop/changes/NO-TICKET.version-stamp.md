@@ -1,0 +1,179 @@
+---
+ticket: NO-TICKET
+title: Every part reports its version and checks the protocol
+status: in-progress
+scope: all
+decision: NO-TICKET.nas-deployment
+affects: [develop/specs/versions.md]
+supersedes: []
+created: 2026-12-23
+---
+
+# Every part reports its version and checks the protocol
+
+## Motivation
+The server is about to move to the NAS while the GPU worker and the
+development stack stay on MasterMind (NO-TICKET.nas-deployment). Server,
+worker and web client are then built and deployed at different times, and
+nothing tells which version runs where: the root `VERSION` is not used at
+runtime and the package versions stay at 0.1.0. A worker or web client that
+no longer fits the server fails somewhere in the protocol instead of saying
+so. The decision makes this change the first of three, so that every deploy
+can show and check versions.
+
+## Scope
+In scope:
+- One version for all parts, from the root `VERSION`, plus the git commit
+  the image was built from, stamped into the server, worker and web client
+  images.
+- A protocol number for the API between server, worker and web client.
+- `GET /version` on the server; the worker logs its version at start; the
+  web client shows its own and the server's version.
+- The server refuses embedding requests of a worker with another protocol;
+  the web client warns when its protocol differs from the server's.
+
+Out of scope:
+- Release and deploy scripts, registry, image tags (change
+  registry-deploy), moving to the NAS (change move-to-nas).
+- The CLI, the legacy web UI and the ingest sidecar.
+- Bumping the package versions in the pyproject files and `package.json`;
+  they stay unused.
+
+## Delta
+
+### develop/specs/versions.md (NEW SPEC)
+
+#### Purpose
+How server, embedding worker and web client report which version they run
+and detect parts they cannot work with.
+
+#### ADDED
+
+##### VER-001: Every part reports its version and commit
+All parts share one version, the root `VERSION` of the repository they were
+built from, and report the git commit they were built from (`unknown` when
+built without it). `GET /version` returns the server's `version`, `commit`
+and `protocol`; it needs no API key. The embedding worker logs its version,
+commit and protocol when it starts. The web client shows its own version and
+the server's version and commit.
+**Rationale:** server, worker and clients run on different machines and are
+deployed at different times; the user must be able to tell what runs where
+(NO-TICKET.nas-deployment).
+
+**Scenarios:**
+- Given a server built from commit 4d56f41 with `VERSION` 0.12
+  When `GET /version` is requested without an API key
+  Then it returns version "0.12", commit "4d56f41" and the protocol number.
+- Given a server built without a commit
+  When `GET /version` is requested
+  Then the commit is "unknown".
+- Given a worker built from commit 4d56f41 with `VERSION` 0.12
+  When it starts
+  Then its log names version 0.12, commit 4d56f41 and its protocol number.
+- Given a web client 0.12 (4d56f41) and a server 0.12 (9b6f55d)
+  When the user opens the web client
+  Then it shows "0.12 (4d56f41)" for itself and "0.12 (9b6f55d)" for the server.
+
+##### VER-002: Parts with another protocol are refused
+The protocol number changes only when the API between server, worker and
+web client changes incompatibly. The worker sends its protocol number with
+every claim and every result submission; the server refuses a request with
+another or no protocol number with 409, naming its own version, commit and
+protocol, and leases or stores nothing. The worker treats this like a
+refused model or chunker: it logs its own and the server's version and
+protocol and claims nothing for 5 minutes. The web client compares its
+protocol with the server's and, when they differ, shows a warning naming
+both versions.
+**Rationale:** a worker or client that does not fit the server must say so
+instead of failing somewhere in the protocol; a server deploy that keeps the
+protocol does not force a worker or client update.
+
+**Scenarios:**
+- Given a server with protocol 2 and pending parts
+  When a worker with protocol 1 claims
+  Then the response is 409 naming the server's version, commit and protocol 2, and no part is leased.
+- Given a worker that sends no protocol number
+  When it claims
+  Then the response is 409 and no part is leased.
+- Given a part leased to a worker
+  When the worker submits its result with another protocol number
+  Then the response is 409 and the part is not stored.
+- Given a server refusing the worker's protocol
+  When the worker claims
+  Then it logs its own and the server's version and protocol and claims again only after 5 minutes.
+- Given a web client with protocol 1 and a server with protocol 2
+  When the user opens the web client
+  Then it shows a warning naming both versions.
+
+## Design
+Follows NO-TICKET.nas-deployment (*Decision*: one version for all parts
+plus a protocol number; *Resulting changes*: version-stamp).
+
+- **Shared constants**: `core/loseme_core/version.py` with `PROTOCOL = 1`
+  and `build_info()` → `{"version", "commit", "protocol"}`: the version from
+  the `VERSION` file (path from `LOSEME_VERSION_FILE`, default the copy in
+  the image), the commit from `LOSEME_COMMIT` (default `unknown`). Server and
+  worker import it, so images built from one commit always agree.
+- **Images**: `server/Dockerfile`, `server/Dockerfile.worker` and
+  `client/npm/Dockerfile` copy `VERSION` and take a build argument
+  `LOSEME_COMMIT` (default `unknown`) into the environment; the Compose
+  files pass `LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}`. Until the release
+  script exists (registry-deploy), builds set it by hand:
+  `LOSEME_COMMIT=$(git rev-parse --short HEAD) docker compose … build`.
+- **Server**: `routes/health.py` (or a small `routes/version.py`)
+  `GET /version`, added to the API-key exemptions. `ClaimRequest` and
+  `ResultsRequest` get an optional `protocol`; `identity_mismatch` also
+  compares it and its 409 body adds `version`, `commit` and `protocol`.
+- **Worker**: sends `protocol` in claims and results; logs `build_info()`
+  at start; the existing 409 handling (`ServerRefused`, 5-minute wait) logs
+  the server's version and protocol as well.
+- **Web client**: `lib/version.ts` with `WEB_PROTOCOL = 1` and the build's
+  version and commit (from `VERSION` and `LOSEME_COMMIT` at build time via
+  `next.config.js` `env`); a pure function `versionLabel(...)` and
+  `protocolWarning(...)` tested in `lib/version.test.ts`; a hook
+  `useServerVersion` (`/version`, refetch 5 min); the header shows the
+  versions and the warning.
+- **Protocol constant in two languages**: a Python test reads
+  `client/npm/web-next/lib/version.ts` and checks `WEB_PROTOCOL` equals
+  `loseme_core.version.PROTOCOL`, so a bump in one is not forgotten in the
+  other.
+- **Tests**: Python through the `api` fixture of
+  `tests/test_embedding_leases.py` and the worker tests of
+  `tests/test_embedding_worker.py`; Vitest for the label and warning texts.
+
+Alternatives considered:
+- Exact version match instead of a protocol number: every server deploy
+  would force a worker and client update (decision log).
+- The worker checking `GET /version` at start: the claim refusal covers it
+  and also catches a server updated while the worker runs.
+- `GET /version` behind the API key: the deploy check and the web client's
+  warning should work before a key is configured; the version is not secret
+  on the LAN.
+
+## Milestones
+
+### M1: Version and protocol in server and worker (Status: IMPLEMENTING)
+
+**Acceptance Criteria:**
+- [ ] `GET /version` returns version (from `VERSION`), commit (from `LOSEME_COMMIT`, else "unknown") and protocol, without an API key (VER-001); covered by tests
+- [ ] Claims and result submissions with another or no protocol number get 409 naming the server's version, commit and protocol, and lease or store nothing (VER-002); covered by tests
+- [ ] The worker sends its protocol, logs its version, commit and protocol at start, and on a protocol refusal logs both versions and protocols and waits 5 minutes (VER-001, VER-002); covered by tests in `tests/test_embedding_worker.py`
+- [ ] The server and worker images built with `LOSEME_COMMIT=<commit>` report it: `docker run --rm loseme-server:… python -c "from loseme_core.version import build_info; print(build_info())"` prints the version and commit (VER-001)
+
+### M2: Versions in the web client (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] The header shows the web client's and the server's version and commit (VER-001); the texts covered by Vitest tests in `lib/version.test.ts`, the rendering checked with `tsc`
+- [ ] A protocol mismatch shows a warning naming both versions (VER-002); covered by Vitest tests in `lib/version.test.ts`
+- [ ] A Python test fails when `WEB_PROTOCOL` in `lib/version.ts` differs from the server's protocol number (VER-002)
+
+### M3: Check on MasterMind (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] On MasterMind, after building server, worker and client with `LOSEME_COMMIT=$(git rev-parse --short HEAD)`: `curl localhost:8000/version` names the commit, the worker's start log names it, and the web client's header shows both (VER-001) (manual)
+- [ ] On MasterMind, a worker started from the image built before this change is refused: the server answers its claims with 409 and nothing is leased (VER-002) (manual)
+
+## Follow-ups
+
+## Open questions
+- None.

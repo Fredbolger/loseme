@@ -4,7 +4,7 @@ title: Deploying the server to the NAS and keeping versions in sync
 status: accepted
 supersedes: []
 superseded_by:
-yields: []
+yields: [NO-TICKET.version-stamp]
 created: 2026-12-23
 decided: 2026-12-23
 ---
