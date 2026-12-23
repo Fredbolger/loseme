@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Every part reports its version and checks the protocol
-status: in-progress
+status: implemented
 scope: all
 decision: NO-TICKET.nas-deployment
 affects: [develop/specs/versions.md]
@@ -210,7 +210,7 @@ Alternatives considered:
   in `docker image ls`"; that figure counts the compressed copy as well,
   so the user agreed to measure the layers (2026-12-23).
 
-### M2: Versions in the web client (Status: IMPLEMENTED)
+### M2: Versions in the web client (Status: ✅ DONE)
 
 **Acceptance Criteria:**
 - [x] The header shows the web client's and the server's version and commit (VER-001); the texts covered by Vitest tests in `lib/version.test.ts`, the rendering checked with `tsc`
@@ -243,13 +243,28 @@ Alternatives considered:
   `"0.11",commit:"stampck",protocol:1` in its layout bundle; removed
   afterwards.
 
-### M3: Check on MasterMind (Status: PENDING)
+### M3: Check on MasterMind (Status: ✅ DONE)
 
 **Acceptance Criteria:**
-- [ ] On MasterMind, after building server, worker and client with `LOSEME_COMMIT=$(git rev-parse --short HEAD)`: `curl localhost:8000/version` names the commit, the worker's start log names it, and the web client's header shows both (VER-001) (manual)
-- [ ] On MasterMind, a worker started from the image built before this change is refused: the server answers its claims with 409 and nothing is leased (VER-002) (manual)
+- [x] On MasterMind, after building server, worker and client with `LOSEME_COMMIT=$(git rev-parse --short HEAD)`: `curl localhost:8000/version` names the commit, the worker's start log names it, and the web client's header shows both (VER-001) (manual)
+- [x] On MasterMind, a worker started from the image built before this change is refused: the server answers its claims with 409 and nothing is leased (VER-002) (manual)
+
+**Implementation Details:**
+- 2026-12-23 on MasterMind, built from 4e5817e: `/version` answered
+  without a key with `{"version":"0.11","commit":"4e5817e","protocol":1}`;
+  the worker logged `Worker 0.11 (4e5817e), protocol 1 started`; the
+  header showed both versions; `torch.cuda.is_available()` was true in the
+  new worker image (7.11 GB on MasterMind, before 19 GB).
+- The image from before this change was untagged by the rebuild, so the
+  refusal was checked with the claim such a worker sends (no `protocol`):
+  409 "Protocol differs from the server's" naming version 0.11, commit
+  4e5817e and protocol 1; `/embedding/status` then showed 0 parts being
+  embedded. The user accepted this instead of the old image.
 
 ## Follow-ups
+- The BGE-M3 download in `hf_cache` includes an ONNX copy of the weights
+  that nothing uses (about 2.3 GB per cache); downloading only the PyTorch
+  weights would roughly halve it, which matters on the NAS.
 
 ## Open questions
 - None.
