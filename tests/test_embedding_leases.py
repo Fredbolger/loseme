@@ -249,8 +249,10 @@ def test_migration_014_adds_lease_columns_to_existing_rows(tmp_path):
 
 # --- M2: POST /embedding/claim (QUEUE-001, QUEUE-003, QUEUE-004) -------------
 
+from loseme_core.version import PROTOCOL, build_info  # noqa: E402
+
 SERVER = {"model": "bge-m3", "chunker": {"name": "simple", "version": "1.0"}}
-CLAIM = {"model": "bge-m3", "chunker": {"name": "simple", "version": "1.0"}}
+CLAIM = {"model": "bge-m3", "chunker": {"name": "simple", "version": "1.0"}, "protocol": PROTOCOL}
 
 
 @pytest.fixture
@@ -326,7 +328,7 @@ class TestClaimRoute:
         _queue("r1", "p1")
         resp = api.post("/embedding/claim", json={**CLAIM, **change})
         assert resp.status_code == 409
-        assert resp.json()["server"] == SERVER
+        assert resp.json()["server"] == {**SERVER, **build_info()}  # VER-002 adds the build
         assert _rows()["p1"]["state"] == "pending"
 
     def test_unchanged_indexed_part_is_skipped(self, api):
@@ -516,7 +518,7 @@ class TestResultsRoute:
         token = _claim_one(api)
         resp = api.post("/embedding/results", json={**_result("p1", token, [_chunk("D1", 0)]), **change})
         assert resp.status_code == 409
-        assert resp.json()["server"] == SERVER
+        assert resp.json()["server"] == {**SERVER, **build_info()}  # VER-002 adds the build
         assert _stored_ids(api) == []
         assert _rows()["p1"]["lease_token"] == token
 

@@ -3,6 +3,8 @@ from typing import Any, Dict, List
 
 import httpx
 
+from loseme_core.version import PROTOCOL
+
 
 class ServerUnavailable(Exception):
     """The server could not be reached or did not answer as expected; the
@@ -10,11 +12,14 @@ class ServerUnavailable(Exception):
 
 
 class IdentityRefused(Exception):
-    """The server refused the worker's model or chunker (409, QUEUE-003)."""
+    """The server refused the worker's model, chunker (409, QUEUE-003) or
+    protocol (VER-002). `server` names the server's model, chunker and,
+    since VER-002, its version, commit and protocol."""
 
-    def __init__(self, server: Dict[str, Any]):
-        super().__init__(f"server uses {server}")
+    def __init__(self, server: Dict[str, Any], detail: str = ""):
+        super().__init__(f"{detail or 'refused'}; server uses {server}")
         self.server = server
+        self.detail = detail
 
 
 class EmbeddingClient:
@@ -24,18 +29,22 @@ class EmbeddingClient:
     FastAPI's test client of the real app.
     """
 
-    def __init__(self, http: httpx.Client, api_key: str, identity: Dict[str, Any]):
+    def __init__(self, http: httpx.Client, api_key: str, identity: Dict[str, Any],
+                 protocol: int = PROTOCOL):
         self.http = http
         self.identity = identity
+        self.protocol = protocol
         self.headers = {"X-API-Key": api_key} if api_key else {}
 
     def _post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            resp = self.http.post(path, json={**self.identity, **body}, headers=self.headers)
+            resp = self.http.post(path, json={**self.identity, "protocol": self.protocol, **body},
+                                  headers=self.headers)
         except httpx.HTTPError as e:
             raise ServerUnavailable(f"{path}: {e!r}") from e
         if resp.status_code == 409:
-            raise IdentityRefused(resp.json().get("server", {}))
+            payload = resp.json()
+            raise IdentityRefused(payload.get("server", {}), payload.get("detail", ""))
         if resp.status_code != 200:
             raise ServerUnavailable(f"{path}: HTTP {resp.status_code}: {resp.text[:200]}")
         return resp.json()

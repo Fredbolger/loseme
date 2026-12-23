@@ -4,6 +4,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from loseme_core.models import DocumentPart
+from loseme_core.version import build_info
 from worker.client import EmbeddingClient, IdentityRefused, ServerUnavailable
 from worker.config import WorkerConfig
 
@@ -99,7 +100,9 @@ class Worker:
         """Drain the queue until stopped (WORKER-001), surviving an
         unavailable or refusing server (WORKER-003)."""
         identity = self.client.identity
-        logger.info(f"Worker started: {identity}, batch {self.config.batch_size}, "
+        own = {**build_info(), "protocol": self.client.protocol}
+        logger.info(f"Worker {own['version']} ({own['commit']}), protocol {own['protocol']} started: "
+                    f"{identity}, batch {self.config.batch_size}, "
                     f"lease {self.config.lease_seconds} s, server {self.config.api_url}")
         failures = 0
         while stop is None or not stop():
@@ -107,9 +110,12 @@ class Worker:
                 claimed = self.run_once()
             except IdentityRefused as e:
                 failures = 0
-                logger.error(f"Server refused this worker: worker uses model {identity['model']} with "
-                             f"chunker {identity['chunker']}, server uses model {e.server.get('model')} "
-                             f"with chunker {e.server.get('chunker')}. Retrying in {REFUSED_WAIT_SECONDS:.0f} s")
+                logger.error(f"Server refused this worker ({e.detail or 'no reason given'}): worker "
+                             f"{own['version']} ({own['commit']}), protocol {own['protocol']}, uses model "
+                             f"{identity['model']} with chunker {identity['chunker']}; server "
+                             f"{e.server.get('version')} ({e.server.get('commit')}), protocol "
+                             f"{e.server.get('protocol')}, uses model {e.server.get('model')} with chunker "
+                             f"{e.server.get('chunker')}. Retrying in {REFUSED_WAIT_SECONDS:.0f} s")
                 self.sleep(REFUSED_WAIT_SECONDS)
                 continue
             except ServerUnavailable as e:

@@ -11,6 +11,8 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
+      args:
+        LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}  # VER-001: LOSEME_COMMIT=$(git rev-parse --short HEAD)
     image: loseme-server:latest
     ports:
       - "8000:8000"

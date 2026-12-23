@@ -24,4 +24,11 @@ COPY server/worker/   worker/
 
 ENV PYTHONPATH=/app
 
+# Version stamp (VER-001): the root VERSION and the commit the image was
+# built from (build argument; "unknown" when not given). Last, so a new
+# commit rebuilds only this layer.
+COPY VERSION /app/VERSION
+ARG LOSEME_COMMIT=unknown
+ENV LOSEME_VERSION_FILE=/app/VERSION LOSEME_COMMIT=${LOSEME_COMMIT}
+
 CMD ["python", "-m", "worker"]

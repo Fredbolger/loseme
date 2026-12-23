@@ -23,6 +23,7 @@ from api.app.part_storage import replace_part_chunks
 from api.app.run_completion import complete_run_if_done
 from loseme_core.domain import EmbeddingOutput
 from loseme_core.models import Chunk
+from loseme_core.version import PROTOCOL, build_info
 from storage.metadata_db.document_parts import get_document_part_by_id, mark_document_part_processed
 from storage.metadata_db.document_parts_queue import (
     claim_document_parts, count_backlog, get_leased_part, remove_document_part_from_queue)
@@ -46,6 +47,7 @@ class ChunkerIdentity(BaseModel):
 class ClaimRequest(BaseModel):
     model: str
     chunker: ChunkerIdentity
+    protocol: Optional[int] = None  # VER-002; workers before it send none
     limit: int = Field(default=16, ge=1, le=256)
     lease_seconds: int = Field(default=600, ge=30, le=3600)
 
@@ -70,17 +72,22 @@ def server_identity() -> dict:
             "chunker": {"name": str(chunker.name), "version": str(chunker.version)}}
 
 
-def identity_mismatch(model: str, chunker: ChunkerIdentity) -> Optional[JSONResponse]:
-    """A 409 response naming the server's model and chunker if the
-    claimant's differ, else None (QUEUE-003)."""
+def identity_mismatch(model: str, chunker: ChunkerIdentity,
+                      protocol: Optional[int] = PROTOCOL) -> Optional[JSONResponse]:
+    """A 409 response naming the server's model, chunker, version, commit
+    and protocol if the claimant's model, chunker (QUEUE-003) or protocol
+    (VER-002) differ, else None."""
     server = server_identity()
-    if model == server["model"] and chunker.model_dump() == server["chunker"]:
+    if protocol != PROTOCOL:
+        detail = "Protocol differs from the server's"
+    elif model != server["model"] or chunker.model_dump() != server["chunker"]:
+        detail = "Embedding model or chunker differs from the server's"
+    else:
         return None
-    logger.warning(f"Refused embedding request: claimant uses {model}, {chunker.model_dump()}; server uses {server}")
-    return JSONResponse(status_code=409, content={
-        "detail": "Embedding model or chunker differs from the server's",
-        "server": server,
-    })
+    server = {**server, **build_info()}
+    logger.warning(f"Refused embedding request ({detail}): claimant uses {model}, {chunker.model_dump()}, "
+                   f"protocol {protocol}; server uses {server}")
+    return JSONResponse(status_code=409, content={"detail": detail, "server": server})
 
 
 def _skip_unchanged(part: dict, force_by_run: dict) -> bool:
@@ -110,7 +117,7 @@ def _to_response_part(part: dict) -> dict:
 
 @router.post("/claim")
 def claim(req: ClaimRequest):
-    refused = identity_mismatch(req.model, req.chunker)
+    refused = identity_mismatch(req.model, req.chunker, req.protocol)
     if refused is not None:
         return refused
 
@@ -159,6 +166,7 @@ class PartResult(BaseModel):
 class ResultsRequest(BaseModel):
     model: str
     chunker: ChunkerIdentity
+    protocol: Optional[int] = None  # VER-002
     parts: List[PartResult] = Field(max_length=256)
 
 
@@ -218,7 +226,7 @@ def _store_result(store, queued: dict, result: PartResult) -> None:
 
 @router.post("/results")
 def results(req: ResultsRequest):
-    refused_identity = identity_mismatch(req.model, req.chunker)
+    refused_identity = identity_mismatch(req.model, req.chunker, req.protocol)
     if refused_identity is not None:
         return refused_identity
 

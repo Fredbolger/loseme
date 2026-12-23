@@ -152,13 +152,43 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Version and protocol in server and worker (Status: IMPLEMENTING)
+### M1: Version and protocol in server and worker (Status: IMPLEMENTED)
 
 **Acceptance Criteria:**
-- [ ] `GET /version` returns version (from `VERSION`), commit (from `LOSEME_COMMIT`, else "unknown") and protocol, without an API key (VER-001); covered by tests
-- [ ] Claims and result submissions with another or no protocol number get 409 naming the server's version, commit and protocol, and lease or store nothing (VER-002); covered by tests
-- [ ] The worker sends its protocol, logs its version, commit and protocol at start, and on a protocol refusal logs both versions and protocols and waits 5 minutes (VER-001, VER-002); covered by tests in `tests/test_embedding_worker.py`
-- [ ] The server and worker images built with `LOSEME_COMMIT=<commit>` report it: `docker run --rm loseme-server:… python -c "from loseme_core.version import build_info; print(build_info())"` prints the version and commit (VER-001)
+- [x] `GET /version` returns version (from `VERSION`), commit (from `LOSEME_COMMIT`, else "unknown") and protocol, without an API key (VER-001); covered by tests
+- [x] Claims and result submissions with another or no protocol number get 409 naming the server's version, commit and protocol, and lease or store nothing (VER-002); covered by tests
+- [x] The worker sends its protocol, logs its version, commit and protocol at start, and on a protocol refusal logs both versions and protocols and waits 5 minutes (VER-001, VER-002); covered by tests in `tests/test_embedding_worker.py`
+- [x] The server and worker images built with `LOSEME_COMMIT=<commit>` report it: `docker run --rm loseme-server:… python -c "from loseme_core.version import build_info; print(build_info())"` prints the version and commit (VER-001)
+
+**Implementation Details:**
+- `core/loseme_core/version.py`: `PROTOCOL = 1`, `build_info()`. The
+  version comes from `LOSEME_VERSION_FILE` (set to `/app/VERSION` in the
+  images) or the checkout's root `VERSION`; `unknown` if neither exists.
+- `GET /version` lives in `routes/health.py` and is exempt from the API key.
+- `identity_mismatch` checks the protocol first, so a worker of another
+  protocol gets "Protocol differs from the server's" even if its model
+  differs too. Every 409 now names the server's version, commit and
+  protocol along with its model and chunker; a missing `protocol` counts as
+  a mismatch.
+- The worker adds `protocol` to every request in `EmbeddingClient`
+  (constructor argument, default `PROTOCOL`); `IdentityRefused` carries the
+  409's `detail`.
+- Dockerfiles: `COPY VERSION`, `ARG LOSEME_COMMIT=unknown` and the
+  environment as the last layers, so a new commit rebuilds only those.
+  Compose passes `LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}`.
+- Tests: `tests/test_version.py`, 12 tests, added to the unit list; 8 of
+  them fail with the server and worker changes stashed (the other 4 cover
+  `build_info` itself and a claim with the right protocol). In
+  `tests/test_embedding_leases.py`, `CLAIM` now carries the protocol and
+  the two 409 tests expect the build info in `server` as well. Unit suite
+  406 passed; full suite 492 passed with the 17 known failures and 1
+  collection error unchanged.
+- Image check on the dev machine, built with `--build-arg
+  LOSEME_COMMIT=c3ee163`: both `loseme-server` (3.27 GB) and
+  `loseme-worker` (19 GB) print `{'version': '0.11', 'commit': 'c3ee163',
+  'protocol': 1}`. The images were removed afterwards.
+- README: a "Versions" note under Server Setup; `/version` in the exempt
+  paths.
 
 ### M2: Versions in the web client (Status: PENDING)
 

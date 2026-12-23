@@ -38,6 +38,13 @@ RUN pip install --no-cache-dir --no-deps .
 
 ENV PYTHONPATH=/app
 
+# Version stamp (VER-001): the root VERSION and the commit the image was
+# built from (build argument; "unknown" when not given). Last, so a new
+# commit rebuilds only this layer.
+COPY VERSION /app/VERSION
+ARG LOSEME_COMMIT=unknown
+ENV LOSEME_VERSION_FILE=/app/VERSION LOSEME_COMMIT=${LOSEME_COMMIT}
+
 EXPOSE 8000
 
 CMD ["uvicorn", "api.app.main:app", "--host", "0.0.0.0", "--port", "8000"]

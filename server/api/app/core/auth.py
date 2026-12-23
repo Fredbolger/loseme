@@ -17,7 +17,7 @@ _API_KEY = os.environ.get("LOSEME_API_KEY", "").strip()
 # Paths that are always allowed without a key (health check, docs, LLM endpoints)
 # Note: Include both with and without trailing slash for safety
 _EXEMPT = {
-    "/health", "/docs", "/openapi.json", "/redoc", "/",
+    "/health", "/version", "/docs", "/openapi.json", "/redoc", "/",
     "/llm", "/llm/",
     "/llm/health", "/llm/health/",
     "/llm/debug", "/llm/debug/",

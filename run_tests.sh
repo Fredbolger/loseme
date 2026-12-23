@@ -49,6 +49,7 @@ UNIT_FILES="
   tests/test_queue_skip.py
   tests/test_server_without_embedding.py
   tests/test_embedding_status.py
+  tests/test_version.py
   tests/test_paperless_filters.py
 "
 

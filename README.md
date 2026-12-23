@@ -138,6 +138,20 @@ docker compose -f docker-compose.server.yml up -d
 
 The server exposes the API on port `8000` and Qdrant on port `6333`.
 
+**Versions.** All parts share the version in the root `VERSION` and report
+the git commit their image was built from; pass it when building, otherwise
+the images report `unknown`:
+
+```bash
+LOSEME_COMMIT=$(git rev-parse --short HEAD) docker compose -f docker-compose.server.yml build
+curl localhost:8000/version   # {"version": "0.11", "commit": "…", "protocol": 1}
+```
+
+Server and worker also share a protocol number: the server refuses
+embedding requests from a worker with another protocol (HTTP 409), and the
+worker logs both versions and retries every 5 minutes. Requirements:
+`develop/specs/versions.md`.
+
 **`.env.server` variables:**
 
 | Variable | Description | Default |
@@ -393,7 +407,7 @@ Set `LOSEME_API_KEY` on the server. All requests must include:
 X-API-Key: <your-key>
 ```
 
-Exempt paths (no key required): `/`, `/health`, `/docs`, `/redoc`, `/openapi.json`.
+Exempt paths (no key required): `/`, `/health`, `/version`, `/docs`, `/redoc`, `/openapi.json`.
 
 ### Keeping secrets out of git
 
