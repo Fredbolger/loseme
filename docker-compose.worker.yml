@@ -13,7 +13,8 @@ services:
       dockerfile: server/Dockerfile.worker
       args:
         LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}  # VER-001: LOSEME_COMMIT=$(git rev-parse --short HEAD)
-    image: loseme-worker:latest
+    # DEPLOY-001: tagged by scripts/release, never pushed (runs only where built).
+    image: loseme-worker:${LOSEME_TAG:-latest}
     env_file:
       - .env.worker
     environment:

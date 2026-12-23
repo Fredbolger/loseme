@@ -1,10 +1,4 @@
 services:
-  core:
-    build:
-      context: ./core
-      dockerfile: Dockerfile
-    image: loseme-core:latest
-
   # CPU only: the server embeds search queries; documents are embedded by
   # the GPU worker (docker-compose.worker.yml).
   server:
@@ -13,7 +7,9 @@ services:
       dockerfile: server/Dockerfile
       args:
         LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}  # VER-001: LOSEME_COMMIT=$(git rev-parse --short HEAD)
-    image: loseme-server:latest
+    # DEPLOY-001: LOSEME_REGISTRY (e.g. "<gitea host>/<owner>/") and LOSEME_TAG
+    # come from the release or the NAS's .env; unset, the local :latest image.
+    image: ${LOSEME_REGISTRY:-}loseme-server:${LOSEME_TAG:-latest}
     ports:
       - "8000:8000"
     environment:
@@ -31,8 +27,6 @@ services:
     depends_on:
       qdrant:
         condition: service_healthy
-      core:
-        condition: service_completed_successfully
     env_file:
       - .env.server
 

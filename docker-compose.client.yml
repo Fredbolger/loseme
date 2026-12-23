@@ -1,17 +1,12 @@
 services:
-  core:
-    build:
-      context: ./core
-      dockerfile: Dockerfile
-    image: loseme-core:latest
-
   client:
     build:
       context: .
       dockerfile: client/npm/Dockerfile
       args:
         LOSEME_COMMIT: ${LOSEME_COMMIT:-unknown}
-    image: loseme-client-npm:latest
+    # DEPLOY-001: registry and tag from the environment, see docker-compose.server.yml.
+    image: ${LOSEME_REGISTRY:-}loseme-client-npm:${LOSEME_TAG:-latest}
     ports:
       - "3000:3000"
     env_file:
@@ -21,8 +16,6 @@ services:
     volumes:
       - ${LOSEME_HOST_ROOT}:/mnt/userdata
     depends_on:
-      core:
-        condition: service_completed_successfully
       ingest-sidecar:
         condition: service_started
 
@@ -32,7 +25,7 @@ services:
     build:
       context: .
       dockerfile: client/Dockerfile
-    image: loseme-ingest-sidecar:latest
+    image: ${LOSEME_REGISTRY:-}loseme-ingest-sidecar:${LOSEME_TAG:-latest}
     ports:
       - "3001:3000"
     env_file:
@@ -41,6 +34,3 @@ services:
       - PYTHONPATH=/app
     volumes:
       - ${LOSEME_HOST_ROOT}:/mnt/userdata
-    depends_on:
-      core:
-        condition: service_completed_successfully

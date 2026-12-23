@@ -1,7 +1,7 @@
 ---
 ticket: NO-TICKET
 title: Release tagged images and deploy them to the NAS
-status: approved
+status: in-progress
 scope: python
 decision: NO-TICKET.nas-deployment
 affects: [develop/specs/deployment.md]
@@ -181,7 +181,7 @@ Alternatives considered:
 
 ## Milestones
 
-### M1: Tagged images and release (Status: PENDING)
+### M1: Tagged images and release (Status: IMPLEMENTING)
 
 **Acceptance Criteria:**
 - [ ] The Compose files take image registry and tag from `LOSEME_REGISTRY` and `LOSEME_TAG`, default to the local `:latest` images, and have no `core` service; `docker compose config` of each file shows `loseme-server:latest` without and `<registry>loseme-server:0.12-<commit>` with the variables (DEPLOY-001)
