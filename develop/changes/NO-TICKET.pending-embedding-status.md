@@ -1,0 +1,146 @@
+---
+ticket: NO-TICKET
+title: Show what waits for embedding
+status: approved
+scope: all
+decision: NO-TICKET.three-tier-split
+affects: [develop/specs/embedding-queue.md, develop/specs/indexing-runs.md]
+supersedes: []
+created: 2026-12-23
+---
+
+# Show what waits for embedding
+
+## Motivation
+Since NO-TICKET.cpu-query-server only embedding workers index documents. A
+scan whose new parts wait for a worker stays *running*, and its progress
+bar stops short of 100 % with no hint why: the user cannot tell whether the
+backlog is waiting for the GPU machine, being embedded right now, or stuck.
+The decision NO-TICKET.three-tier-split lists this as a SHOULD ("clients
+can see how many documents are waiting for embedding") and as its fourth
+change.
+
+## Scope
+In scope:
+- An API reporting the embedding backlog: parts waiting, being embedded,
+  held by stopped runs and failed, plus when a worker last asked for work.
+- Per run: its waiting and failed parts in the run list.
+- The Next.js client: a backlog tile on the dashboard, and the waiting and
+  failed counts on each run card.
+
+Out of scope:
+- The legacy web UI (`client/web/`) and the CLI.
+- Retrying failed parts, Wake-on-LAN, notifications.
+- A history of worker activity; only the last contact since the server
+  started is known.
+
+## Delta
+
+### develop/specs/embedding-queue.md
+
+#### ADDED
+
+##### QUEUE-008: The embedding backlog is reported
+`GET /embedding/status` reports, over all runs, the queued parts by state:
+`waiting` (pending in runs that are running), `embedding` (leased),
+`paused` (pending in runs that are interrupted or asked to stop) and
+`failed`, and `last_claim_at`, the time of the last claim any worker made
+since the server started, or null. It needs the `X-API-Key` header like
+every API route. The web client's dashboard shows the waiting and
+embedding parts and when a worker last asked for work.
+**Rationale:** documents are embedded only while a worker runs; the user
+must see whether the backlog waits for the GPU machine or is being worked
+on (NO-TICKET.three-tier-split).
+
+**Scenarios:**
+- Given a running run with parts P1 and P2 pending, P3 leased and P4 failed, and an interrupted run with part P5 pending
+  When the embedding status is requested
+  Then it reports waiting 2, embedding 1, paused 1 and failed 1.
+- Given no worker has claimed since the server started
+  When the embedding status is requested
+  Then `last_claim_at` is null
+  And after a worker's claim, even one that receives no parts, it is the time of that claim.
+- Given the status reports 2 waiting parts and a claim 5 minutes ago
+  When the user opens the dashboard of the web client
+  Then it shows 2 parts waiting for embedding and that a worker last asked 5 minutes ago.
+
+### develop/specs/indexing-runs.md
+
+#### ADDED
+
+##### RUNS-004: Runs show the parts that wait for embedding
+The run list reports for each run its parts that wait for embedding
+(pending or leased) and its failed parts. A run card of the web client
+shows a running run with waiting parts as waiting for embedding, with their
+number, and shows failed parts when there are any.
+**Rationale:** a run whose discovery has ended stays running until a worker
+has embedded its parts (RUNS-002, RUNS-003); its card must say why.
+
+**Scenarios:**
+- Given a run whose discovery has stopped, with 3 parts pending, 1 leased and 1 failed
+  When the run list is requested
+  Then the run reports 4 waiting parts and 1 failed part.
+- Given that run in the web client
+  When its run card is shown
+  Then it reads "Waiting for embedding: 4" and "Failed: 1".
+- Given a completed run without failed parts
+  When its run card is shown
+  Then it shows neither a waiting nor a failed count.
+
+## Design
+Follows NO-TICKET.three-tier-split ("Resulting changes":
+pending-embedding-status; "the pending count is a simple query").
+
+- **Server**:
+  - `storage/metadata_db/document_parts_queue.py`: one grouped count over
+    `document_parts_queue` joined with `indexing_runs` for the status, and a
+    per-run count of open and failed parts for the run list (one query for
+    all runs, not one per run).
+  - `routes/embedding.py`: `GET /embedding/status`; the claim route records
+    the time of every claim with a matching identity in a module variable
+    (refused claims do not count). In memory only: it is null after a
+    restart until the next claim, which happens within the worker's poll
+    interval (30 s by default).
+  - `routes/runs.py`: `/runs/list` adds `waiting_part_count` and
+    `failed_part_count` to every run.
+- **Next.js client** (`client/npm/web-next/`):
+  - `lib/types.ts`: the two run fields and an `EmbeddingStatus` type.
+  - a hook `useEmbeddingStatus` (refetch every 30 s), a dashboard
+    `StatTile` "Waiting for embedding" with the waiting and embedding counts
+    and "worker last asked <relative time>" or "no worker since server
+    start".
+  - `RunCard`: below the counters, "Waiting for embedding: N" for a running
+    run with waiting parts and "Failed: N" when failed parts exist.
+- The texts of tile and run card come from pure functions in
+  `lib/embedding-backlog.ts` (backlog summary, last-claim phrase, run card
+  lines), so the client's Vitest setup (node environment, no component
+  rendering) can test them; the components only render their results.
+- **Tests**: Python tests through the real app (`api` fixture of
+  `tests/test_embedding_leases.py`); `lib/embedding-backlog.test.ts`.
+
+Alternatives considered:
+- Counts only per run, no global status: the dashboard could sum them, but
+  "is a worker running?" needs the last claim time anyway.
+- Persisting the last claim time in SQLite: survives restarts, but one more
+  write per claim for a value that is refreshed within 30 s.
+
+## Milestones
+
+### M1: Backlog in the API (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] `GET /embedding/status` reports waiting, embedding, paused and failed parts as in QUEUE-008's first scenario, and requires the API key (QUEUE-008); covered by tests
+- [ ] `last_claim_at` is null before the first claim, set by a claim without parts, and not set by a refused claim (QUEUE-008); covered by tests
+- [ ] `/runs/list` reports `waiting_part_count` and `failed_part_count` as in RUNS-004's first scenario (RUNS-004); covered by a test
+
+### M2: Backlog in the web client (Status: PENDING)
+
+**Acceptance Criteria:**
+- [ ] The dashboard tile shows waiting and embedding parts and the time of the last claim, or that no worker asked since the server started (QUEUE-008); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`
+- [ ] A run card shows "Waiting for embedding: N" and "Failed: N" as in RUNS-004's scenarios, and neither for a completed run without failed parts (RUNS-004); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`, the rendering checked with `tsc`
+- [ ] On MasterMind, with the worker stopped, a scan of a new file shows the run as waiting for embedding and the dashboard counts the part; after the worker starts, both clear within a minute (QUEUE-008, RUNS-004) (manual)
+
+## Follow-ups
+
+## Open questions
+- None.
