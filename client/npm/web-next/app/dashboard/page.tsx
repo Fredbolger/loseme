@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   useDocumentStats,
   useChunkCount,
+  useEmbeddingStatus,
   useAllSources,
   useStatsPerSource,
   useScanSource,
@@ -16,10 +17,13 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState, LoadingState } from '@/components/ui/States';
 import { Badge } from '@/components/ui/Badge';
 import { enrichSources, buildSourceTree } from '@/lib/source-tree';
+import { backlogTile } from '@/lib/embedding-backlog';
 
 export default function DashboardPage() {
   const stats = useDocumentStats();
   const chunkCount = useChunkCount();
+  const embeddingStatus = useEmbeddingStatus();
+  const backlog = embeddingStatus.data ? backlogTile(embeddingStatus.data, new Date()) : null;
   const sourcesQ = useAllSources();
   const perSourceQ = useStatsPerSource();
   const scanMutation = useScanSource();
@@ -42,11 +46,17 @@ export default function DashboardPage() {
   return (
     <div className="mx-auto max-w-5xl px-6 py-10">
       {/* Stats */}
-      <section className="mb-10 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="mb-10 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <StatTile label="Document Parts" value={stats.data?.total_document_parts ?? '—'} icon="📄" />
         <StatTile label="Total Chunks" value={chunkCount.data?.number_of_chunks ?? '—'} icon="🧩" />
         <StatTile label="Source Instances" value={stats.data?.total_sources ?? '—'} icon="📁" />
         <StatTile label="Devices" value={stats.data?.total_devices ?? '—'} icon="📱" />
+        <StatTile
+          label="Waiting for embedding"
+          value={backlog?.value ?? '—'}
+          detail={backlog?.detail}
+          icon="⏳"
+        />
       </section>
 
       {/* Sources */}

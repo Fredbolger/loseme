@@ -54,6 +54,18 @@ export interface IndexingRunSummary {
   updated_at: string;
   discovered_document_count: number;
   indexed_document_count: number;
+  /** Parts pending or leased for embedding (RUNS-004); absent from older servers. */
+  waiting_part_count?: number;
+  failed_part_count?: number;
+}
+
+/** GET /embedding/status (QUEUE-008). */
+export interface EmbeddingStatus {
+  waiting: number;
+  embedding: number;
+  paused: number;
+  failed: number;
+  last_claim_at: string | null;
 }
 
 export interface FilesystemScope {

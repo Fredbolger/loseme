@@ -4,6 +4,7 @@ import { fmtDate } from '@/lib/format';
 import { RUN_STATUS_COLOR, RUN_STATUS_LABEL, SOURCE_TYPE_COLOR } from '@/lib/status-colors';
 import type { IndexingRunSummary } from '@/lib/types';
 import { cn } from '@/lib/cn';
+import { runBacklogLines } from '@/lib/embedding-backlog';
 
 interface RunCardProps {
   run: IndexingRunSummary;
@@ -23,6 +24,7 @@ export function RunCard({ run, onStop, onResume, onDelete, pending }: RunCardPro
   const disc = run.discovered_document_count ?? 0;
   const idx = run.indexed_document_count ?? 0;
   const pct = disc > 0 ? Math.min(100, (idx / disc) * 100) : 0;
+  const backlogLines = runBacklogLines(run);
 
   return (
     <Card className="flex flex-col gap-3.5">
@@ -63,6 +65,14 @@ export function RunCard({ run, onStop, onResume, onDelete, pending }: RunCardPro
           <span className="font-display text-xl font-bold text-status-success">{idx || '—'}</span>
         </div>
       </div>
+
+      {backlogLines.length > 0 && (
+        <div className="flex flex-wrap gap-3 text-[12px] text-text-secondary">
+          {backlogLines.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </div>
+      )}
 
       {disc > 0 && (
         <div>

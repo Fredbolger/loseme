@@ -4,13 +4,22 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, getClientBase, getRuntimeConfig } from '@/lib/api-client';
 import { onScanQueued } from '@/lib/scan-queued';
-import type { DocumentStats, MonitoredSource, StatsPerSource } from '@/lib/types';
+import type { DocumentStats, EmbeddingStatus, MonitoredSource, StatsPerSource } from '@/lib/types';
 
 
 export function useDocumentStats() {
   return useQuery({
     queryKey: ['documents', 'stats'],
     queryFn: () => api.get<DocumentStats>('/documents/stats'),
+  });
+}
+
+/** The embedding backlog (QUEUE-008); a worker asks every 30 s by default. */
+export function useEmbeddingStatus() {
+  return useQuery({
+    queryKey: ['embedding', 'status'],
+    queryFn: () => api.get<EmbeddingStatus>('/embedding/status'),
+    refetchInterval: 30_000,
   });
 }
 

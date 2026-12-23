@@ -194,14 +194,35 @@ Alternatives considered:
   and 1 collection error unchanged.
 - README: the queue paragraph mentions `GET /embedding/status`.
 
-### M2: Backlog in the web client (Status: IMPLEMENTING)
+### M2: Backlog in the web client (Status: PARTIALLY_DONE)
 
 **Acceptance Criteria:**
-- [ ] The dashboard tile shows waiting and embedding parts and the time of the last claim, or that no worker asked since the server started (QUEUE-008); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`
-- [ ] A run card shows "Waiting for embedding: N" and "Failed: N" as in RUNS-004's scenarios, and neither for a completed run without failed parts (RUNS-004); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`, the rendering checked with `tsc`
+- [x] The dashboard tile shows waiting and embedding parts and the time of the last claim, or that no worker asked since the server started (QUEUE-008); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`
+- [x] A run card shows "Waiting for embedding: N" and "Failed: N" as in RUNS-004's scenarios, and neither for a completed run without failed parts (RUNS-004); its texts covered by Vitest tests in `lib/embedding-backlog.test.ts`, the rendering checked with `tsc`
 - [ ] On MasterMind, with the worker stopped, a scan of a new file shows the run as waiting for embedding and the dashboard counts the part; after the worker starts, both clear within a minute (QUEUE-008, RUNS-004) (manual)
 
+**Implementation Details:**
+- `lib/embedding-backlog.ts`: `backlogTile` (value: waiting parts; detail:
+  "N being embedded · worker last asked …"), `lastClaimPhrase` (just now,
+  minutes, hours, else the date; null or unreadable → "no worker since
+  server start"), `runBacklogLines` (the waiting line only for running
+  runs, as in RUNS-004; missing counts from an older server → no lines).
+- `hooks/useDashboard.ts`: `useEmbeddingStatus` (refetch 30 s). The
+  dashboard gets a fifth `StatTile` ("Waiting for embedding", grid
+  `lg:grid-cols-5`); `StatTile` has an optional `detail` line.
+  `RunCard` shows the lines between the counters and the progress bar.
+- Tests: `lib/embedding-backlog.test.ts`, 15 tests, all pass; `tsc
+  --noEmit` reports no error in changed files.
+- `npm test` also reports 2 failed test files that fail without this
+  change too: `lib/source-tree.test.ts` and
+  `lib/merge-search-results.test.ts` import `../source-tree` and
+  `../merge-search-results` (one directory too high) since the client was
+  added; see Follow-ups.
+
 ## Follow-ups
+- Two Vitest files of the Next.js client (`lib/source-tree.test.ts`,
+  `lib/merge-search-results.test.ts`) import their modules from the wrong
+  directory and never ran.
 
 ## Open questions
 - None.
